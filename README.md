@@ -13,8 +13,9 @@ Follow a passage, inspect its figures, and pick up where you left off. Read loca
 
 [Quick Start](#quick-start) · [Phone library](#phone-library) · [Supported platforms](#supported-platforms) · [Features](#features) · [Screenshots](docs/user-guide.md#screenshots) · [Contributing](#contributing)
 
-<a href="docs/user-guide.md#screenshots"><img src="./docs/screenshots/windows.png" alt="Windows reader showing a figure alongside the passage that cites it" width="74%"></a>
-<a href="docs/user-guide.md#screenshots"><img src="./docs/screenshots/android.png" alt="Android reader showing one passage in the GitHub Dark theme" width="24%"></a>
+<a href="docs/user-guide.md#screenshots"><img src="./.github/assets/folioquest-preview.webp" alt="The same cycling passage on Windows and Android, with pedaling rhythm selected for explanation on Windows" width="100%"></a>
+
+[Watch the 20-second teaser](.github/assets/folioquest-demo.mp4) · [Silent preview](docs/user-guide.md#screenshots)
 
 [![Windows build][ci-shield]][ci-link]
 [![Star on GitHub][stars-shield]][stars-link]

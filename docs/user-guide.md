@@ -109,7 +109,9 @@ Developer-only reference check, independent of the Rust app, requires Python and
 
 ## Screenshots
 
-These examples use a synthetic paper about cycling.
+These examples use a synthetic paper about cycling. [Watch the 20-second teaser with sound](../.github/assets/folioquest-demo.mp4).
+
+![Selecting a phrase, zooming in on a figure and reading on Android](../.github/assets/folioquest-demo.gif)
 
 ### Reading a passage
 
