@@ -289,26 +289,85 @@ public final class Reader extends Activity {
         field.setBackground(shape(palette.soft,14));
         field.setPadding(dp(14),dp(14),dp(14),dp(14));field.setTypeface(font);
     }
+    private TextView homeTitle(String label){
+        TextView heading=text(label,23,palette.ink,true);
+        heading.setAccessibilityHeading(true);
+        heading.setIncludeFontPadding(false);
+        heading.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
+        heading.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
+        heading.setLineHeight(Math.round(heading.getTextSize()*1.3f));
+        heading.setMaxLines(3);heading.setEllipsize(TextUtils.TruncateAt.END);
+        heading.setCompoundDrawablePadding(dp(8));
+        // An exceptionally long filename must not push Resume off the first screen.
+        heading.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            Layout layout=heading.getLayout();
+            if(layout==null||layout.getLineCount()==0||heading.isClickable()||
+                layout.getEllipsisCount(layout.getLineCount()-1)==0)return;
+            heading.setMinimumHeight(dp(48));
+            heading.setFocusable(true);
+            titleToggle(heading,false);
+            heading.setOnClickListener(view->titleToggle(heading,heading.getMaxLines()==3));
+        });
+        return heading;
+    }
+    private void titleToggle(TextView heading,boolean expanded){
+        android.graphics.drawable.Drawable arrow=getDrawable(expanded?R.drawable.ic_chevron_up:R.drawable.ic_chevron_down).mutate();
+        arrow.setTint(palette.accent);
+        heading.setCompoundDrawablesRelativeWithIntrinsicBounds(null,null,arrow,null);
+        // Recompute the last line after reserving the chevron's width on the first layout.
+        heading.setEllipsize(null);
+        heading.setMaxLines(expanded?Integer.MAX_VALUE:3);
+        if(!expanded)heading.setEllipsize(TextUtils.TruncateAt.END);
+        heading.setStateDescription(expanded?"Expanded":"Collapsed");
+    }
+    private void homeAction(LinearLayout group,String label,int icon,boolean primary,Runnable run){
+        Button item=button(label,icon,primary,run,true);
+        item.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(FILL,WRAP);
+        params.topMargin=dp(8);
+        group.addView(item,params);
+    }
     void home(){
         start("home","FolioQuest");
-        LinearLayout box=area(),card=stack(24);card.setBackground(shape(palette.tint,36));
+        LinearLayout viewport=area();
+        viewport.setGravity(Gravity.CENTER);
+        LinearLayout box=new LinearLayout(this){
+            @Override protected void onMeasure(int width,int height){
+                int available=Math.min(MeasureSpec.getSize(width),dp(520));
+                super.onMeasure(MeasureSpec.makeMeasureSpec(available,MeasureSpec.EXACTLY),height);
+            }
+        };
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0,dp(8),0,dp(8));
+        viewport.addView(box,FILL,WRAP);
         RecentPapers history=history();
         boolean recent=!history.keys.isEmpty();
         if(recent&&!history.keys.get(0).equals(prefs.getString("key","")))saveHistory(history,prefs.edit());
-        card.addView(text(recent?"Continue reading":"Choose a paper",32,palette.ink,true));
         if(recent){
-            card.addView(text(prefs.getString("title","PDF"),18,palette.accent,false));
-            card.addView(metadata(position(history.keys.get(0)),palette.muted));
-            action(card,"Resume",R.drawable.ic_resume,true,this::resumePaper);
+            LinearLayout card=stack(18);card.setBackground(shape(palette.tint,28));
+            TextView label=text("Continue reading",15,palette.accent,true);
+            label.setIncludeFontPadding(false);label.setPadding(0,0,0,0);
+            card.addView(label);
+            String id=history.keys.get(0);
+            card.addView(homeTitle(paperName(id)),FILL,WRAP);
+            TextView progress=metadata(position(id),palette.muted);
+            progress.setIncludeFontPadding(false);
+            progress.setPadding(0,dp(2),0,dp(6));
+            card.addView(progress,FILL,WRAP);
+            homeAction(card,"Resume",R.drawable.ic_resume,true,this::resumePaper);
+            box.addView(card,FILL,WRAP);
+        }else{
+            TextView heading=text("Choose a paper",26,palette.ink,true);
+            heading.setAccessibilityHeading(true);
+            box.addView(heading);
         }
-        box.addView(card);
-        if(recent)action(box,"Recent papers",R.drawable.ic_reread,false,this::recentMenu);
-        action(box,"Open a PDF",R.drawable.ic_folder,!recent,()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+        homeAction(box,"Open a PDF",R.drawable.ic_folder,!recent,()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"),1));
-        action(box,"PC library",R.drawable.ic_pc,false,()->{
+        if(recent)homeAction(box,"Recent papers",R.drawable.ic_reread,false,this::recentMenu);
+        homeAction(box,"PC library",R.drawable.ic_pc,false,()->{
             if(library!=null)list();else if(prefs.contains("pair"))connect(prefs.getString("pair",""));else pair();
         });
-        if(prefs.contains("pair"))action(box,"Disconnect PC",R.drawable.ic_disconnect,false,()->{
+        if(prefs.contains("pair"))homeAction(box,"Disconnect PC",R.drawable.ic_disconnect,false,()->{
             Dialog d=new Dialog(this);LinearLayout panel=stack(18);panel.setBackground(shape(palette.paper,28));
             panel.addView(text("Disconnect PC?",22,palette.ink,true));
             panel.addView(text("Offline papers stay on this phone. You’ll need the pairing link to reconnect.",17,palette.muted,false));
@@ -318,7 +377,7 @@ public final class Reader extends Activity {
             });
             showMenu(d,panel);
         });
-        action(box,"Theme",R.drawable.ic_palette,false,this::themeMenu);
+        homeAction(box,"Theme",R.drawable.ic_palette,false,this::themeMenu);
     }
     @Override protected void onActivityResult(int req,int result,Intent data){
         super.onActivityResult(req,result,data);

@@ -90,6 +90,11 @@ fn button_colors(theme: usize, active: bool, outlined: bool) -> ButtonColors {
     }
 }
 
+// The landing page has its own width independent of the passage measure.
+fn home_width(viewport: gpui::Pixels) -> gpui::Pixels {
+    px(800.).min(viewport - px(40.))
+}
+
 fn panel_geometry(
     viewport: gpui::Pixels,
     requested: i32,
@@ -112,6 +117,9 @@ fn panel_geometry(
 #[test]
 fn responsive_panel_matrix() {
     for viewport in [760., 799., 939., 940., 1100., 1440.] {
+        let landing = home_width(px(viewport));
+        assert!(landing + px(40.) <= px(viewport));
+        assert!((px(720.)..=px(800.)).contains(&landing));
         for requested in [460, 770, 1050] {
             for panel in [
                 Panel::Read,
@@ -263,15 +271,16 @@ impl Reader {
         a: Cmd,
         active: bool,
     ) -> AnyElement {
-        let outlined = matches!(
-            &a,
-            Cmd::Tutor(
-                crate::tutor::Command::Open
-                    | crate::tutor::Command::Selection
-                    | crate::tutor::Command::Diagram
-                    | crate::tutor::Command::Check
-            ) | Cmd::Ocr(false)
-        );
+        let outlined = (self.book.is_none() && self.panel == Panel::Read && matches!(a, Cmd::Open))
+            || matches!(
+                &a,
+                Cmd::Tutor(
+                    crate::tutor::Command::Open
+                        | crate::tutor::Command::Selection
+                        | crate::tutor::Command::Diagram
+                        | crate::tutor::Command::Check
+                ) | Cmd::Ocr(false)
+            );
         let ButtonColors {
             fg,
             normal,
@@ -280,12 +289,14 @@ impl Reader {
             outline,
             pressed,
         } = button_colors(self.s.theme, active, outlined);
-        let item = matches!(
-            &a,
-            Cmd::File(_)
-                | Cmd::Jump(_)
-                | Cmd::Tutor(crate::tutor::Command::Model(_) | crate::tutor::Command::Pick(_))
-        );
+        let resume = active && matches!(a, Cmd::File(_));
+        let item = !resume
+            && matches!(
+                &a,
+                Cmd::File(_)
+                    | Cmd::Jump(_)
+                    | Cmd::Tutor(crate::tutor::Command::Model(_) | crate::tutor::Command::Pick(_))
+            );
         let toggle = matches!(
             &a,
             Cmd::Set("theme" | "font" | "mode" | "goal" | "interval", _)
@@ -294,10 +305,11 @@ impl Reader {
         let id = self.serial.get();
         self.serial.set(id + 1);
         let label = label.into();
-        let title =
-            matches!(a, Cmd::File(_)) || (matches!(a, Cmd::Jump(_)) && label.starts_with("Page "));
+        let title = (!resume && matches!(a, Cmd::File(_)))
+            || (matches!(a, Cmd::Jump(_)) && label.starts_with("Page "));
         // Keep document titles, model names and quiz answers verbatim.
         let (glyph, trailing, caption) = match label.as_str() {
+            s if resume => (Some("play"), false, s),
             s if item && !matches!(a, Cmd::Jump(_)) => (None, false, s),
             "+" => (Some("plus"), false, ""),
             "−" => (Some("minus"), false, ""),
@@ -726,31 +738,43 @@ impl Reader {
                     body = body.child(text("No recent papers yet.", 16., muted));
                 }
             } else {
+                let mut card = col()
+                    .w_full()
+                    .p_6()
+                    .rounded(px(28.))
+                    .bg(rgb(TINT[self.s.theme]));
                 if let Some(path) = self.s.recent.first() {
-                    let mut resume = col()
-                        .bg(rgb(TINT[self.s.theme]))
-                        .rounded(px(28.))
-                        .p_5()
-                        .child(text("Continue reading", 18., accent))
-                        .child(text(
-                            shorten(&path.file_stem().unwrap_or_default().to_string_lossy(), 110),
-                            25.,
-                            ink,
-                        ));
+                    let title = path.file_stem().unwrap_or_default().to_string_lossy();
+                    card = card
+                        .child(
+                            text("Continue reading", 16., accent)
+                                .font_weight(gpui::FontWeight::SEMIBOLD),
+                        )
+                        .child(
+                            text(title, if width < px(760.) { 23. } else { 26. }, ink)
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .line_height(px(34.))
+                                .w_full()
+                                .line_clamp(3),
+                        );
                     if let Some(place) = self.s.recent_places.get(path) {
-                        resume = resume.child(metadata(place.label(), 14., muted));
+                        card = card.child(metadata(place.label(), 14., muted));
                     }
-                    body = body.child(resume.child(row().child(self.btn(
-                        cx,
-                        "Resume latest",
-                        File(path.clone()),
-                        true,
-                    ))));
+                    card = card.child(
+                        row()
+                            .mt_2()
+                            .child(self.btn(cx, "Resume", File(path.clone()), true))
+                            .child(self.btn(cx, "Open PDF", Open, false)),
+                    );
                 } else {
-                    body = body.child(text("Choose a paper", 30., ink));
+                    card = card
+                        .child(text("Choose a paper", 28., ink))
+                        .child(row().child(self.btn(cx, "Open PDF", Open, true)));
                 }
+                body = body.child(card);
             }
-            if self.panel != Panel::Recent || self.book.is_some() {
+            let home = self.panel != Panel::Recent;
+            if !home && self.book.is_some() {
                 body = body.child(row().child(self.btn(
                     cx,
                     "Open PDF",
@@ -759,22 +783,48 @@ impl Reader {
                 )));
             }
             if !self.s.recent.is_empty() {
-                let home = self.panel != Panel::Recent;
-                if home && self.s.recent.len() > 1 {
-                    body = body.child(text("Other recent papers", 18., accent));
+                if home && self.s.recent.len() == 1 {
+                    body = body.child(row().w_full().justify_end().child(self.btn(
+                        cx,
+                        "Recent papers",
+                        Show(Panel::Recent),
+                        false,
+                    )));
+                } else if home {
+                    body = body.child(
+                        row()
+                            .w_full()
+                            .justify_between()
+                            .mt_2()
+                            .child(
+                                text("Other recent papers", 18., ink)
+                                    .font_weight(gpui::FontWeight::SEMIBOLD),
+                            )
+                            .child(self.btn(cx, "View all", Show(Panel::Recent), false)),
+                    );
                 }
-                for (index, path) in self.s.recent.iter().enumerate().skip(usize::from(home)) {
+                for (index, path) in self
+                    .s
+                    .recent
+                    .iter()
+                    .enumerate()
+                    .skip(usize::from(home))
+                    .take(if home { 3 } else { self.s.recent.len() })
+                {
                     let same = self.book.as_ref().is_some_and(|b| b.path == *path);
                     let action = if same {
                         Show(Panel::Read)
                     } else {
                         File(path.clone())
                     };
-                    let mut title = col().gap_1().min_w(px(0.)).flex_1().child(text(
-                        shorten(&path.file_stem().unwrap_or_default().to_string_lossy(), 96),
-                        17.,
-                        ink,
-                    ));
+                    let mut title = col().gap_1().min_w(px(0.)).flex_1().child(
+                        text(
+                            path.file_stem().unwrap_or_default().to_string_lossy(),
+                            17.,
+                            ink,
+                        )
+                        .line_clamp(2),
+                    );
                     if let Some(place) = self.s.recent_places.get(path) {
                         title = title.child(metadata(place.label(), 14., muted));
                     }
@@ -802,11 +852,7 @@ impl Reader {
                     );
                 }
             }
-            return body.child(text(
-                "Open with Ctrl+O or drop a PDF on the executable in File Explorer.",
-                14.,
-                muted,
-            ));
+            return body;
         }
         let b = self.book.as_ref().unwrap();
         let j = &b.journal;
@@ -1152,6 +1198,7 @@ impl Render for Reader {
         self.prepare_diagram(cx);
         self.serial.set(0);
         let (_, bg, surface, ink, muted, accent, soft) = PALETTES[self.s.theme];
+        let home = self.book.is_none() && self.panel == Panel::Read;
         let compact = window.viewport_size().width < px(940.);
         let brand = row()
             .child(img(self.logos[self.s.theme].clone()).size(px(32.)))
@@ -1252,24 +1299,25 @@ impl Render for Reader {
                     ));
             }
         } else {
-            head = head
-                .justify_center()
-                .child(self.btn(cx, "Library", Library, self.panel == Panel::Library))
-                .child(self.btn(cx, "Recent", Show(Panel::Recent), false))
-                .child(self.btn(
-                    cx,
-                    "Customize",
-                    Show(Panel::Settings),
-                    self.panel == Panel::Settings,
-                ));
-            if self.panel != Panel::Read {
-                head = head.child(self.btn(cx, "Open PDF", Open, true));
-            }
-            foot = foot.child(text(
-                "Full text   /   Local processing   /   Windows",
-                14.,
-                muted,
-            ))
+            head = head.justify_between().child(
+                row()
+                    .child(self.btn(cx, "Library", Library, self.panel == Panel::Library))
+                    .when(!home, |d| {
+                        d.child(self.btn(
+                            cx,
+                            "Recent",
+                            Show(Panel::Recent),
+                            self.panel == Panel::Recent,
+                        ))
+                    })
+                    .child(self.btn(
+                        cx,
+                        "Customize",
+                        Show(Panel::Settings),
+                        self.panel == Panel::Settings,
+                    ))
+                    .when(!home, |d| d.child(self.btn(cx, "Open PDF", Open, true))),
+            );
         }
         if let Some(section) = self
             .section
@@ -1369,13 +1417,18 @@ impl Render for Reader {
         ));
         // Resolve width before GPUI measures the wrapped passage. Percentage
         // widths with a max-width can undercount lines during flex layout.
-        let (inset, width) = panel_geometry(window.viewport_size().width, self.s.width, self.panel);
+        let (inset, width) = if home {
+            (px(0.), home_width(window.viewport_size().width))
+        } else {
+            panel_geometry(window.viewport_size().width, self.s.width, self.panel)
+        };
         center = center.child(
             col()
                 .p(inset)
                 .w(width + inset + inset)
                 .rounded(px(40.))
                 .bg(rgb(match self.panel {
+                    Panel::Read if home => bg,
                     Panel::Read | Panel::Pace | Panel::Split | Panel::Recall | Panel::Challenge => {
                         TINT[self.s.theme]
                     }
@@ -1384,6 +1437,15 @@ impl Render for Reader {
                 }))
                 .child(self.display(cx, width)),
         );
+        let head = head.p_3().flex_shrink_0().bg(rgb(bg));
+        let head = if home {
+            row()
+                .w_full()
+                .justify_center()
+                .child(head.w(width + px(24.)))
+        } else {
+            head
+        };
         div()
             .size_full()
             .flex()
@@ -1392,7 +1454,7 @@ impl Render for Reader {
             .font_family("Google Sans")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|r, e: &KeyDownEvent, _, cx| r.key(e, cx)))
-            .child(head.p_3().flex_shrink_0().bg(rgb(bg)))
+            .child(head)
             .when(self.book.is_some() && self.panel == Panel::Read, |d| {
                 d.child(
                     div()

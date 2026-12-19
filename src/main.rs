@@ -861,7 +861,7 @@ impl Reader {
                     tutor::Command::Open
                 },
             ),
-            "m" if self.panel == Panel::Read => Action::Show(Panel::More),
+            "m" if self.panel == Panel::Read && self.book.is_some() => Action::Show(Panel::More),
             "q" if !editing
                 && matches!(
                     self.panel,
