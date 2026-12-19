@@ -193,7 +193,7 @@ fn icon(name: &'static str, color: u32, size: f32) -> impl IntoElement {
 fn command_icon(action: &Cmd) -> Option<&'static str> {
     use crate::tutor::Command;
     Some(match action {
-        Cmd::Tutor(Command::Open) => "lightbulb",
+        Cmd::Tutor(Command::Open) => return None,
         Cmd::Tutor(Command::Diagram) => "image",
         Cmd::Tutor(Command::Check) => "check",
         Cmd::Show(Panel::Help) => "circle-question-mark",
@@ -759,6 +759,7 @@ impl Reader {
             let surface = PALETTES[self.s.theme].2;
             let stacked = self.section.is_some();
             let entry = |label: &str, action: Cmd| {
+                let text_only = matches!(&action, Tutor(crate::tutor::Command::Open));
                 let glyph = match &action {
                     Speak if self.speech.is_some() => "pause",
                     Reveal => "eye",
@@ -787,7 +788,8 @@ impl Reader {
                             .items_center()
                             .gap_3()
                             .when(stacked, |d| d.w(px(208.)).max_w_full())
-                            .child(icon(glyph, accent, 18.))
+                            .when(text_only, |d| d.child(div().size(px(18.))))
+                            .when(!text_only, |d| d.child(icon(glyph, accent, 18.)))
                             .child(text(label, 15., ink).when(stacked, |d| d.flex_1())),
                     )
             };

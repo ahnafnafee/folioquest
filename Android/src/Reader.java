@@ -97,8 +97,10 @@ public final class Reader extends Activity {
     private Button button(String name,int icon,boolean primary,Runnable click,boolean stacked){
         Button b=new Button(this); b.setAllCaps(false);
         b.setContentDescription(name);
-        android.graphics.drawable.Drawable glyph=getDrawable(icon).mutate();
-        glyph.setTint(primary?palette.onAccent:palette.accent);
+        // Reserve the shared label inset for text-only rows.
+        android.graphics.drawable.Drawable glyph=icon==0
+            ? new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT) : getDrawable(icon).mutate();
+        if(icon!=0)glyph.setTint(primary?palette.onAccent:palette.accent);
         glyph.setBounds(0,0,dp(20),dp(20));
         if(stacked){
             b.setText(name);b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
@@ -580,7 +582,7 @@ public final class Reader extends Activity {
             "Pick one column. What does it measure, and how does it differ across rows?":
             "Start with the labels. Which detail in the image helps explain the passage?",17,palette.muted,false));
         if(!match.caption.isEmpty()||!match.description.isEmpty())
-            action(box,"Explain the text",R.drawable.ic_lightbulb,false,()->new Ask(this,match).show());
+            action(box,"Explain the text",0,false,()->new Ask(this,match).show());
         action(root,"Return to passage",R.drawable.ic_back,true,this::returnToPassage);
     }
     void original(LinearLayout box,int n){
@@ -692,7 +694,7 @@ public final class Reader extends Activity {
         TextView name=text(title,16,palette.muted,false);
         name.setMaxLines(2);name.setEllipsize(TextUtils.TruncateAt.END);menu.addView(name);
         if(prose&&!pageTools){
-            action(menu,"Explain",R.drawable.ic_lightbulb,false,()->{dialog.dismiss();new Ask(this).show();});
+            action(menu,"Explain",0,false,()->{dialog.dismiss();new Ask(this).show();});
             action(menu,part>=0?"Full passage":"Break it down",part>=0?R.drawable.ic_passage:R.drawable.ic_parts,false,()->{dialog.dismiss();part=part<0?0:-1;read();});
             action(menu,"Recall this passage",R.drawable.ic_brain,false,()->{dialog.dismiss();recall(false);});
             action(menu,"Page and paper",R.drawable.ic_page,false,()->{dialog.dismiss();toolsMenu(true);});
