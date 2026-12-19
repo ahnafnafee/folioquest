@@ -171,6 +171,7 @@ public final class Reader extends Activity {
     }
     void notice(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     interface Task{Runnable run()throws Exception;}
+    interface PendingImport extends Runnable{void discard();}
     void work(String label,Task task){
         pendingOrigin=screen;
         start("busy","FolioQuest");area().addView(text(label,23,palette.accent,true));
@@ -179,7 +180,10 @@ public final class Reader extends Activity {
         io.execute(()->{
             try{
                 Runnable done=task.run();
-                runOnUiThread(()->{if(g==generation)done.run();});
+                runOnUiThread(()->{
+                    if(g==generation)done.run();
+                    else if(done instanceof PendingImport)((PendingImport)done).discard();
+                });
             }catch(Exception e){
                 String msg=e instanceof SecurityException?"This PDF needs a password or permission.":
                     e instanceof java.net.SocketException || e instanceof java.net.SocketTimeoutException?
@@ -240,6 +244,7 @@ public final class Reader extends Activity {
     }
     void applyPalette(){
         bookIcon=BookIcon.render(palette,dp(34));
+        Launcher.update(this,palette);
         root.setBackgroundColor(palette.paper);
         int mask=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         getWindow().getInsetsController().setSystemBarsAppearance(palette.dark?0:mask,mask);
@@ -287,13 +292,17 @@ public final class Reader extends Activity {
     void home(){
         start("home","FolioQuest");
         LinearLayout box=area(),card=stack(24);card.setBackground(shape(palette.tint,36));
-        boolean recent=last().isFile();
+        RecentPapers history=history();
+        boolean recent=!history.keys.isEmpty();
+        if(recent&&!history.keys.get(0).equals(prefs.getString("key","")))saveHistory(history,prefs.edit());
         card.addView(text(recent?"Continue reading":"Choose a paper",32,palette.ink,true));
         if(recent){
             card.addView(text(prefs.getString("title","PDF"),18,palette.accent,false));
+            card.addView(metadata(position(history.keys.get(0)),palette.muted));
             action(card,"Resume",R.drawable.ic_resume,true,this::resumePaper);
         }
         box.addView(card);
+        if(recent)action(box,"Recent papers",R.drawable.ic_reread,false,this::recentMenu);
         action(box,"Open a PDF",R.drawable.ic_folder,!recent,()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"),1));
         action(box,"PC library",R.drawable.ic_pc,false,()->{
@@ -302,7 +311,7 @@ public final class Reader extends Activity {
         if(prefs.contains("pair"))action(box,"Disconnect PC",R.drawable.ic_disconnect,false,()->{
             Dialog d=new Dialog(this);LinearLayout panel=stack(18);panel.setBackground(shape(palette.paper,28));
             panel.addView(text("Disconnect PC?",22,palette.ink,true));
-            panel.addView(text("Your latest PDF stays on this phone. You’ll need the pairing link to reconnect.",17,palette.muted,false));
+            panel.addView(text("Offline papers stay on this phone. You’ll need the pairing link to reconnect.",17,palette.muted,false));
             action(panel,"Keep connection",R.drawable.ic_back,true,d::dismiss);
             action(panel,"Disconnect",R.drawable.ic_disconnect,false,()->{
                 d.dismiss();prefs.edit().remove("pair").apply();library=null;papers=null;libraryQuery="";home();
@@ -438,6 +447,88 @@ public final class Reader extends Activity {
         search.setText(libraryQuery);search.setSelection(search.length());
         action(root,"Refresh",R.drawable.ic_refresh,false,()->connect(prefs.getString("pair","")));
     }
+    RecentPapers history(){
+        return new RecentPapers(getFilesDir(),prefs.getString("key",""),prefs.getString("recent",""));
+    }
+    String paperName(String id){
+        return prefs.getString(id+"title",id.equals(prefs.getString("key",""))?prefs.getString("title","PDF"):"PDF");
+    }
+    String position(String id){
+        int total=prefs.getInt(id+"count",0),p=prefs.getInt(id+"pos",-1),piece=prefs.getInt(id+"part",-1);
+        String label="Page "+(prefs.getInt(id+"page",0)+1)+(total>0?" of "+total:"");
+        if(p==-2||prefs.getBoolean(id+"source",false))return label+" · Original page";
+        return label+(p>=0?" · Passage "+(p+1):"")+(piece>=0?" · Part "+(piece+1):"");
+    }
+    void saveHistory(RecentPapers h,SharedPreferences.Editor editor){
+        editor.putString("recent",h.order());
+        if(h.keys.isEmpty())editor.remove("key").remove("title");
+        else{
+            String newest=h.keys.get(0);
+            editor.putString("key",newest).putString("title",paperName(newest));
+        }
+        editor.apply();
+    }
+    void remember(String id,String label){
+        RecentPapers h=history();
+        SharedPreferences.Editor editor=prefs.edit();
+        for(String old:h.keys)editor.putString(old+"title",paperName(old));
+        h.promote(id);
+        for(String dropped:h.trim()){
+            if(!h.removeCopy(dropped))notice("Could not remove an older offline copy.");
+            editor.remove(dropped+"title");
+        }
+        editor.putString(id+"title",label).putString("key",id).putString("title",label)
+            .putString("recent",h.order()).apply();
+        resumePaper();
+    }
+    void recentMenu(){
+        Dialog d=new Dialog(this);
+        LinearLayout panel=stack(18);panel.setBackground(shape(palette.paper,28));
+        panel.addView(text("Recent papers",23,palette.accent,true));
+        panel.addView(text("Tap a title to continue offline.",16,palette.muted,false));
+        for(String id:history().keys){
+            String label=paperName(id);
+            LinearLayout row=stack(0);row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout item=stack(12);item.setBackground(shape(palette.soft,18));
+            TextView name=text(label,17,palette.ink,true);
+            name.setMaxLines(3);name.setEllipsize(TextUtils.TruncateAt.END);item.addView(name);
+            item.addView(metadata(position(id),palette.muted));
+            item.setFocusable(true);item.setOnClickListener(v->{d.dismiss();remember(id,label);});
+            row.addView(item,new LinearLayout.LayoutParams(0,WRAP,1));
+            ImageButton remove=new ImageButton(this);
+            remove.setImageResource(R.drawable.ic_x);remove.setColorFilter(palette.accent);
+            remove.setBackgroundResource(android.R.drawable.list_selector_background);
+            remove.setContentDescription("Remove "+label+" from recent papers");
+            remove.setOnClickListener(v->{d.dismiss();confirmRemoval(id);});
+            row.addView(remove,dp(50),dp(50));
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(FILL,WRAP);
+            params.topMargin=dp(8);panel.addView(row,params);
+        }
+        action(panel,"Clear recent papers",R.drawable.ic_x,false,()->{d.dismiss();confirmRemoval(null);});
+        showMenu(d,panel);
+    }
+    void confirmRemoval(String id){
+        Dialog d=new Dialog(this);
+        LinearLayout panel=stack(18);panel.setBackground(shape(palette.paper,28));
+        panel.addView(text(id==null?"Clear all recent papers?":"Remove this paper?",22,palette.ink,true));
+        if(id!=null)panel.addView(text(paperName(id),17,palette.ink,false));
+        panel.addView(text("This deletes offline copies and saved positions from this phone. Original PDFs stay where they are.",16,palette.muted,false));
+        d.setOnCancelListener(v->recentMenu());
+        action(panel,"Cancel",R.drawable.ic_back,true,d::cancel);
+        action(panel,id==null?"Clear all":"Remove",R.drawable.ic_x,false,()->{
+            RecentPapers h=history();
+            SharedPreferences.Editor editor=prefs.edit();
+            for(String target:new ArrayList<>(h.keys)){
+                if(id!=null&&!target.equals(id))continue;
+                if(!h.removeCopy(target)){notice("Could not remove an offline copy.");continue;}
+                for(String field:new String[]{"title","page","count","pos","part","source"})editor.remove(target+field);
+            }
+            saveHistory(h,editor);d.dismiss();home();
+            if(!h.keys.isEmpty())recentMenu();
+        });
+        showMenu(d,panel);
+    }
     File last(){return new File(getFilesDir(),prefs.getString("key","empty")+".pdf");}
     void open(Uri uri,String id,String name){
         Library server=library;
@@ -445,6 +536,7 @@ public final class Reader extends Activity {
             File tmp=File.createTempFile("paper",".tmp",getFilesDir());
             MessageDigest hash=MessageDigest.getInstance("SHA-256");
             String filename=name==null?"Document":name;
+            boolean staged=false;
             try{
                 try(OutputStream out=new DigestOutputStream(new FileOutputStream(tmp),hash)){
                     if(uri!=null){
@@ -457,15 +549,18 @@ public final class Reader extends Activity {
                 try(PdfRenderer pdf=renderer(tmp)){if(pdf.getPageCount()==0)throw new IOException("Empty PDF.");}
                 String digest=android.util.Base64.encodeToString(hash.digest(),11);
                 File dest=new File(getFilesDir(),digest+".pdf");
-                if(!tmp.renameTo(dest))throw new IOException("Could not save this PDF.");
                 String label=filename.replaceFirst("(?i)\\.pdf$","");
-                return ()->{
-                    File prev=last();
-                    prefs.edit().putString("key",digest).putString("title",label).apply();
-                    if(!prev.equals(dest))prev.delete();
-                    resumePaper();
+                staged=true;
+                return new PendingImport(){
+                    public void discard(){tmp.delete();}
+                    public void run(){
+                        if(!tmp.renameTo(dest)){
+                            discard();returnFromWork();notice("Could not save this PDF.");return;
+                        }
+                        remember(digest,label.isEmpty()?"PDF":label);
+                    }
                 };
-            }finally{tmp.delete();}
+            }finally{if(!staged)tmp.delete();}
         });
     }
     PdfRenderer renderer(File f)throws IOException{
@@ -602,9 +697,35 @@ public final class Reader extends Activity {
                 }catch(Exception e){runOnUiThread(()->{if(g==generation)notice("Unable to render this page.");});}
             });
     }
+    private void enableSelection(TextView body){
+        body.setTextIsSelectable(true);
+        body.setHighlightColor(0x44000000|(palette.accent&0xffffff));
+        // Use the native handles and toolbar without handing paper text to a classifier.
+        body.setTextClassifier(android.view.textclassifier.TextClassifier.NO_OP);
+        int explain=View.generateViewId();
+        body.setCustomSelectionActionModeCallback(new ActionMode.Callback(){
+            @Override public boolean onCreateActionMode(ActionMode mode,Menu menu){
+                menu.add(Menu.NONE,explain,0,"Explain selection").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
+                return true;
+            }
+            @Override public boolean onPrepareActionMode(ActionMode mode,Menu menu){return false;}
+            @Override public void onDestroyActionMode(ActionMode mode){}
+            @Override public boolean onActionItemClicked(ActionMode mode,MenuItem item){
+                if(item.getItemId()!=explain)return false;
+                int start=body.getSelectionStart(),end=body.getSelectionEnd();
+                if(start<0||end<0||start==end)return false;
+                String text=body.getText().subSequence(Math.min(start,end),Math.max(start,end)).toString().trim();
+                if(text.isEmpty()){notice("Select some words to explain.");return true;}
+                mode.finish();
+                Ask.forSelection(Reader.this,text).show();
+                return true;
+            }
+        });
+    }
     void read(){
         start("read","FolioQuest");
-        prefs.edit().putInt(key+"page",page).putInt(key+"pos",pos)
+        // A scan has no passage index. Keep the user's reading mode for the next text page.
+        prefs.edit().putInt(key+"page",page).putInt(key+"count",count).putInt(key+"pos",passages.isEmpty()?-2:pos)
             .putBoolean(key+"source",source).putInt(key+"part",part).apply();
         LinearLayout box=area();
         if(source||passages.isEmpty()){
@@ -615,6 +736,7 @@ public final class Reader extends Activity {
             String label="Page "+(page+1)+" of "+count+" · "+(part>=0?"Part "+(part+1)+" of "+pieces().length:"Passage "+(pos+1)+" of "+passages.size());
             card.addView(metadata(label,palette.accent));
             TextView body=text(part>=0?pieces()[part]:passages.get(pos),size,palette.ink,false);
+            enableSelection(body);
             if(readingFont!=null)body.setTypeface(readingFont);
             body.setLineHeight(Math.round(body.getTextSize()*1.6f));card.addView(body);box.addView(card);
             String ref=Figures.link(passages.get(pos));

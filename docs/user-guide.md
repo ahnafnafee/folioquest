@@ -19,6 +19,18 @@ Focus is the default for new installations. New papers start at the first passag
 - Press **D** to step through a dense passage with the arrow keys. This splits the original wording using punctuation, connecting words and length. It can split a phrase in the middle. Use **Ctrl+F** to find other uses of a term, then **Return to place** after jumping.
 - **Space** reads just the current passage in Focus. Other reading modes speak to the end of the page.
 
+## Resume a paper
+
+Windows saves your position as you read. Use **Ctrl+S** or **More → Paper → Save place** for confirmation. Open **Recent** to see the last ten paths and their saved positions. Clearing the list keeps each paper's journal. Reopen the same PDF to use it again.
+
+Android keeps up to eight private offline copies within 512 MiB. Use **Recent papers** to switch papers. Removing an entry also removes its offline copy and saved position. The original stays where you opened it. Reading positions are separate on each device.
+
+## Explain selection
+
+Drag across words on Windows and choose **Explain selection** or press **E**. Press **Esc** to clear the highlight. On Android, long-press a word, adjust the handles and choose **Explain selection**. Add a question if you want, check the model and context, then choose **Ask**. The default context is the selected text alone.
+
+![A highlighted phrase and the Explain selection action](screenshots/selection.png)
+
 ## Optional explanations
 
 Press **E** while reading, or press **D** and then **E** to focus on one part. Choose **Ask** on the left to request an explanation. To change the request first, open **Options** on the right. Choose **What do you need?** to switch to FlowGate or Quick check, **Context** to choose how much text to include, **Model** to select a provider and model, or **Question** to add your own question.
@@ -42,13 +54,13 @@ The default scope includes the current passage. Previous 3 adds up to three prec
 1. Extract the entire archive to a short local path, for example `C:\FolioQuest`. Do not run scripts inside the ZIP.
 2. Install [Visual Studio Build Tools 2022](https://visualstudio.microsoft.com/downloads/) with **Desktop development with C++**, the MSVC x64 tools and a Windows SDK containing x64 `fxc.exe`. Install [stable Rust for Windows MSVC](https://rustup.rs/) with the default x64 host. Use a recent stable toolchain with Rust 2024 support. If Rust is already installed, run `rustup update stable`. Reopen the terminal after installing.
 3. Double-click `Build.cmd`. The first build needs internet access, disk space for Cargo dependencies, and time to compile GPUI. The build downloads the pinned Windows PDFium wheel from PyPI, checks its SHA-256 digest, copies the DLL and notices, generates a Cargo lockfile if missing, runs native tests, and builds the application. If PowerShell script execution is restricted, use the workflow below or an approved development environment.
-4. After a successful build, launch `dist\FolioQuest\FolioQuest.exe`. Keep the DLL beside the executable. The folder is portable. The build also writes `dist\FolioQuest-Windows-x64.zip`.
+4. After a successful build, launch `dist\FolioQuest\FolioQuest.exe`. Keep the DLL beside the executable. The folder is portable. The build also writes `dist\folioquest-windows-x64.zip`.
 
 For a terminal build use `powershell.exe -NoProfile -File .\tools\Build.ps1`. The script stops on build or test failure. If necessary set `GPUI_FXC_PATH` to your installed x64 Windows SDK shader compiler. Keep the supplied Cargo.lock for repeat builds.
 
 ### Alternative Windows build
 
-The [Windows build](https://github.com/ahnafnafee/FolioQuest/actions/workflows/windows.yml) runs on push and manual dispatch. Download the artifact from a successful run, then extract the portable ZIP.
+The [Windows build](https://github.com/ahnafnafee/folioquest/actions/workflows/windows.yml) runs on push and manual dispatch. Download the artifact from a successful run, then extract the portable ZIP.
 
 ## First reading session
 

@@ -1,8 +1,10 @@
 # FolioQuest for Android
 
-For a Pixel running Android 15 or later, install the signed debug APK. It is a development build. Keep the same signing key for updates.
+For Android 15 or later, install the [signed universal APK](https://github.com/ahnafnafee/folioquest/releases/latest/download/folioquest-android-universal.apk). A local debug build has a different signature. Uninstalling it clears local copies and progress.
 
 ## Reading
+
+Long-press a word in a passage or phrase, adjust the selection handles, then tap **Explain selection**. The highlighted text is the default context. Add an optional question and tap **Ask** when ready.
 
 Choose **Theme** on the home screen or **More → Reading settings → Theme** while reading. In the original page view, choose **More → Theme**. The thirteen color choices match Windows, including high-contrast and blue variants. Your phone remembers its choice. Original PDF pages keep their printed colors.
 
@@ -14,7 +16,9 @@ Choose **Open a PDF** to browse Files, or choose FolioQuest when opening a PDF i
 
 **More → Recall this passage** hides the source while you write what you remember. Tap **Compare with passage** to see both versions. The answer stays on that screen. There is no score or automatic interruption.
 
-The most recent PDF is copied into private app storage so Resume works offline. Opening another paper replaces that copy. Position is remembered by file content, even if you rename a PDF. The file limit is 256 MiB. This version has no password prompt, OCR or PC progress synchronization.
+**Resume** opens your last paper. **Recent papers** shows where you stopped in each offline PDF. Tap a title to continue. The phone keeps up to eight PDFs in private app storage, up to 512 MiB total and 256 MiB per file. Your previous offline PDF carries over when you update. Older copies drop off first when space runs out. Reopening the same PDF restores your position even if you renamed it.
+
+Tap the **×** beside a title to remove its offline copy and position, or choose **Clear recent papers** to remove every listed copy and its position. Both actions ask for confirmation. The originals stay untouched. This version has no password prompt, OCR or PC progress synchronization.
 
 ## Optional explanations
 
@@ -31,7 +35,7 @@ Start the FolioQuest library bridge on your PC. Choose one route.
 - **Tailscale** requires both devices on the same tailnet. The app accepts Tailscale IPv4 addresses on port 47836. HTTP relies on the Tailscale tunnel for transport security. Debug builds also accept 10.0.2.2 on that port for emulator tests.
 - **OpenTunnel** is optional and routes library traffic through the tunnel provider. Keep the tunnel active. Paste the full link in the form `https://<route>.<id>.opentunnel.xyz#<token>` with lowercase hostname labels and no explicit port, slash, path or query. HTTPS uses port 443.
 
-Tap **PC library** and choose **Scan QR** to scan the code shown on the PC. Google Play services handles scanning without giving FolioQuest camera access. If the scanner is unavailable, paste the link and tap **Check link**. Confirm the displayed address matches the PC, then tap **Connect**. Filter titles and tap one to download that PDF. Keep the PC awake to open other papers. The app refuses redirects and never switches routes automatically. To change routes, use **Disconnect PC**, then pair again. This removes the stored link and leaves the last PDF available offline.
+Tap **PC library** and choose **Scan QR** to scan the code shown on the PC. Google Play services handles scanning without giving FolioQuest camera access. If the scanner is unavailable, paste the link and tap **Check link**. Confirm the displayed address matches the PC, then tap **Connect**. Filter titles and tap one to download that PDF. Keep the PC awake to open other papers. The app refuses redirects and never switches routes automatically. To change routes, use **Disconnect PC**, then pair again. This removes the stored link and leaves recent papers available offline.
 
 The pairing link contains a bearer credential. Keep it private. The app stores it in private preferences with backup disabled.
 

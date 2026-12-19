@@ -128,6 +128,24 @@ public class MatrixReader extends Reader {
                 }
                 if(name.equals("01")){
                     job(()->{size=22;read();});
+                    job(()->{
+                        prefs.edit().putString("askBase","https://example.invalid/v1").putString("askModel","offline-test").apply();
+                        Ask.forSelection(this,"pedaling rhythm").show();
+                    });
+                    shot("selection-only");
+                    job(()->{
+                        View view=find(menuWindow.getWindow().getDecorView(),"Question (optional)");
+                        if(view instanceof EditText)((EditText)view).setText("How is rhythm measured?");
+                        else log.append("MISSING selection question\n");
+                    });
+                    tap("Options");tap("Context");shot("selection-scopes");tap("Full passage");shot("selection-context");
+                    job(()->{
+                        View view=find(menuWindow.getWindow().getDecorView(),"Question (optional)");
+                        if(!(view instanceof EditText)||!"How is rhythm measured?".contentEquals(((EditText)view).getText()))
+                            log.append("MISSING retained selection question\n");
+                        menuWindow.dismiss();
+                        prefs.edit().remove("askModel").remove("askBase").apply();
+                    });
                     for(Palette p:Palette.ALL){
                         tap("More");tap("Reading settings");tap("Theme");
                         if(p==Palette.ALL[0])shot("theme-picker");

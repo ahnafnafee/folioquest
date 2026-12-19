@@ -14,6 +14,8 @@ pub struct Passage {
 #[serde(default)]
 pub struct Journal {
     pub layout: u8,
+    pub source_zoom: Option<i32>,
+    pub return_at: Option<(usize, usize)>,
     pub start: usize,
     pub at: usize,
     pub pin: Option<usize>,
@@ -117,6 +119,7 @@ pub struct Settings {
     pub prev: bool,
     pub width: i32,
     pub recent: Vec<PathBuf>,
+    pub recent_places: BTreeMap<PathBuf, SavedPlace>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -135,8 +138,16 @@ impl Default for Settings {
             prev: true,
             width: 770,
             recent: vec![],
+            recent_places: BTreeMap::new(),
         }
     }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SavedPlace {
+    pub page: usize,
+    pub pages: usize,
+    pub passage: usize,
+    pub passages: usize,
 }
 // Slot zero follows the default. Preserve the stored indices of the other faces.
 pub const FONTS: [&str; 6] = ["Google Sans", "Segoe UI", "Arial", "Tahoma", "Calibri", "Verdana"];

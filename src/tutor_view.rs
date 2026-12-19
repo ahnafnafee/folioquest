@@ -70,8 +70,10 @@ impl Reader {
         let book = self.book.as_ref().unwrap();
         let diagram = book.diagram().filter(|_| t.diagram);
         let page = diagram.map_or(book.current().page, |figure| figure.page) + 1;
-        let original = diagram.map_or(book.current().text.as_str(), |figure| {
-            figure.caption.as_str()
+        let original = t.selection.as_deref().unwrap_or_else(|| {
+            diagram.map_or(book.current().text.as_str(), |figure| {
+                figure.caption.as_str()
+            })
         });
         let answer = readable_citations(&t.answer);
         let btn = |label: &str, cmd, active| self.btn(cx, label, Cmd::Tutor(cmd), active);
@@ -278,11 +280,14 @@ impl Reader {
             .target
             .strip_prefix(&format!("[p. {page}] "))
             .unwrap_or(&source.target);
-        let quote = readable_citations(exact);
+        let quote = t
+            .selection
+            .clone()
+            .unwrap_or_else(|| readable_citations(exact));
         let show_quiz = c.task == 5 && !answer.is_empty() && !t.options;
         // A quiz should not give away the answer before the reader picks a choice.
         let hide_quote = show_quiz && t.shown == 0 && !t.original;
-        let source_label = if t.fragment.is_some() {
+        let source_label = if t.selection.is_some() || t.fragment.is_some() {
             format!("Selected part from page {page}")
         } else {
             format!("From page {page}")
@@ -290,7 +295,10 @@ impl Reader {
         let mut anchor = row()
             .justify_between()
             .child(text(source_label, 15., accent).font_weight(gpui::FontWeight::SEMIBOLD));
-        if !t.options && (show_quiz || quote.chars().count() > 105 || t.fragment.is_some()) {
+        if !t.options
+            && !t.editing_selection()
+            && (show_quiz || quote.chars().count() > 105 || t.fragment.is_some())
+        {
             anchor = anchor.child(btn(
                 if t.original {
                     "Collapse original"
@@ -307,7 +315,9 @@ impl Reader {
             anchor
         });
         if !hide_quote && !t.options {
-            let snippet = if t.original {
+            let snippet = if t.editing_selection() || (t.original && t.selection.is_some()) {
+                quote
+            } else if t.original {
                 readable_citations(original)
             } else {
                 excerpt(&quote, 105)
@@ -326,12 +336,11 @@ impl Reader {
             c.model()
         };
         let destination = format!("{provider}   ·   {selected}   ·   {}", c.base());
-        let scope = [
-            "This passage",
-            "This passage and the previous three",
-            "Everything so far",
-            "Whole paper",
-        ][c.scope];
+        let scope = if t.selection.is_some() {
+            t.selection_scope.map_or("Selection only", |i| SCOPES[i])
+        } else {
+            SCOPES[c.scope]
+        };
         let disclosure = format!(
             "{scope}   ·   {provider}   ·   {}",
             if local {
@@ -342,9 +351,58 @@ impl Reader {
         );
         let summary = format!(
             "{}   ·   {} characters",
-            SCOPES[c.scope],
+            scope,
             source.context.chars().count() + source.target.chars().count()
         );
+        if t.editing_selection() {
+            b = b
+                .child(
+                    row()
+                        .justify_between()
+                        .child(
+                            text("Your question (optional)", 16., ink)
+                                .font_weight(gpui::FontWeight::SEMIBOLD),
+                        )
+                        .child(text(TASK_CHOICES[c.task].0, 14., muted)),
+                )
+                .child(input())
+                .child(row().child(btn(scope, Section(1), false)).child(btn(
+                    if c.model().is_empty() {
+                        "Choose model"
+                    } else {
+                        "Change model"
+                    },
+                    Models,
+                    false,
+                )))
+                .child(text(
+                    format!(
+                        "{provider}   ·   {selected}   ·   {}",
+                        if local {
+                            "Local"
+                        } else {
+                            "May process remotely"
+                        }
+                    ),
+                    14.,
+                    muted,
+                ));
+            if c.task == 4 {
+                b = b.child(text(&c.research, 16., ink));
+            }
+            if source.missing > 0 {
+                b = b.child(text(
+                    format!("{} pages have no text.", source.missing),
+                    14.,
+                    muted,
+                ));
+            }
+            let mut actions = row().justify_between();
+            if !c.model().is_empty() {
+                actions = actions.child(btn("Ask", Send, true));
+            }
+            return b.child(actions.child(btn("Options", Options, false)));
+        }
         if show_quiz {
             let parts = sections(&answer, 5);
             if parts.len() == 5 {
@@ -581,6 +639,9 @@ impl Reader {
         .into_iter()
         .enumerate()
         {
+            if i == 3 && t.selection.is_some() && answer.is_empty() {
+                continue;
+            }
             let expanded = t.section == Some(i);
             let id = self.serial.get();
             self.serial.set(id + 1);
@@ -644,7 +705,7 @@ impl Reader {
                         tasks = tasks.child(choice(label, description, Task(n), c.task == n))
                     }
                     details = details.child(tasks);
-                    if !t.diagram && book.diagram().is_some() {
+                    if t.selection.is_none() && !t.diagram && book.diagram().is_some() {
                         details =
                             details.child(row().child(btn("Explain the figure", Diagram, false)))
                     }
@@ -661,6 +722,14 @@ impl Reader {
                 }
                 1 => {
                     let mut scopes = col().gap_1();
+                    if t.selection.is_some() {
+                        scopes = scopes.child(choice(
+                            "Selection only",
+                            "Send only the highlighted words.",
+                            SelectionScope(None),
+                            t.selection_scope.is_none(),
+                        ));
+                    }
                     for (n, (label, description)) in [
                         ("This passage", "Use only the current idea."),
                         ("Previous three", "Include the last three passages too."),
@@ -670,7 +739,12 @@ impl Reader {
                     .into_iter()
                     .enumerate()
                     {
-                        scopes = scopes.child(choice(label, description, Scope(n), c.scope == n))
+                        let (command, active) = if t.selection.is_some() {
+                            (SelectionScope(Some(n)), t.selection_scope == Some(n))
+                        } else {
+                            (Scope(n), c.scope == n)
+                        };
+                        scopes = scopes.child(choice(label, description, command, active))
                     }
                     details = details.child(scopes);
                     if t.fragment.is_some() {

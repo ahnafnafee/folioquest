@@ -45,6 +45,14 @@ public final class ModelTest {
         reject(()->Model.context(pages,4,2,3,3));
         reject(()->Model.context(pages,4,2,1,4));
         reject(()->Model.context(n->Arrays.asList("target","x".repeat(400001)),1,0,0,3));
+        String full="Unselected before. Cadence varies. Unselected after.";
+        String selected=Model.prompt(null,2,1,"Cadence",0,"What changes?",full);
+        check(selected.equals("Question: What changes?\nTarget on page 3:\nCadence\nAdditional paper excerpts:\n"));
+        check(!selected.contains("Unselected"));
+        check(Model.prompt(null,2,1,"Cadence",1,"",full).contains("Full passage on page 3:\n"+full));
+        check(Model.prompt(null,2,1,"Cadence",0,"",null).equals(Model.prompt(null,2,1,"Cadence",0,"",full)));
+        reject(()->Model.prompt(null,2,1,"Cadence",5,"",full));
+        reject(()->Model.prompt(null,2,1,"Cadence",1,"","x".repeat(400001)));
         System.out.println(checks+" offline model and scope checks passed");
     }
 }

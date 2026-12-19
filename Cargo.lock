@@ -1771,7 +1771,9 @@ dependencies = [
  "gpui",
  "libloading",
  "png 0.17.16",
+ "raw-window-handle",
  "reqwest",
+ "resvg",
  "rfd",
  "serde",
  "serde_json",
@@ -1779,6 +1781,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "unicode-segmentation",
+ "windows 0.61.3",
  "winresource",
 ]
 

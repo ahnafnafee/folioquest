@@ -1,0 +1,15 @@
+<resources>
+    <color name="launcher_paper">#21523c</color>
+    <color name="launcher_glacier">#185692</color>
+    <color name="launcher_apricot">#914025</color>
+    <color name="launcher_orbit">#c4b6ff</color>
+    <color name="launcher_forest">#a9d9b6</color>
+    <color name="launcher_slack_light">#611f69</color>
+    <color name="launcher_slack_dark">#f3aff9</color>
+    <color name="launcher_github_light">#0550ae</color>
+    <color name="launcher_github_dark">#79c0ff</color>
+    <color name="launcher_high_contrast_light">#000000</color>
+    <color name="launcher_high_contrast_dark">#ffff66</color>
+    <color name="launcher_blue_light">#003f78</color>
+    <color name="launcher_blue_dark">#95d5ff</color>
+</resources>

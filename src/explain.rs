@@ -5,7 +5,12 @@ use serde_json::{Value, json};
 use std::{fmt::Write, time::Duration};
 
 pub const PROVIDERS: [&str; 4] = ["LM Studio", "Ollama", "Local port", "OpenAI"];
-pub const SCOPES: [&str; 4] = ["Passage", "Previous 3", "All so far", "Whole paper"];
+pub const SCOPES: [&str; 4] = [
+    "This passage",
+    "This passage and the previous three",
+    "Everything so far",
+    "Whole paper",
+];
 pub const TASKS: [&str; 6] = [
     "Build up",
     "Plain language",
@@ -65,7 +70,7 @@ impl Default for Config {
 impl Config {
     pub fn normalize(&mut self) {
         self.provider %= 4;
-        self.scope %= 4;
+        self.scope %= SCOPES.len();
         self.task %= TASKS.len();
     }
     pub fn cloud(&self) -> bool {
@@ -99,6 +104,8 @@ impl Config {
 // Per-passage history lives only in memory. Async cancellation and generation
 // tokens belong to the current session, never to a restored answer.
 pub struct Snapshot {
+    selection: Option<String>,
+    selection_scope: Option<usize>,
     diagram: bool,
     config: Config,
     shown: usize,
@@ -114,6 +121,8 @@ pub struct Snapshot {
 }
 #[derive(Default)]
 pub struct Session {
+    pub selection: Option<String>,
+    pub selection_scope: Option<usize>,
     pub section: Option<usize>,
     pub diagram: bool,
     pub history: Vec<Snapshot>,
@@ -135,6 +144,13 @@ pub struct Session {
     pub generation: u64,
 }
 impl Session {
+    pub fn editing_selection(&self) -> bool {
+        self.selection.is_some()
+            && !self.options
+            && self.answer.is_empty()
+            && self.cancel.is_none()
+            && self.field.is_none()
+    }
     pub fn set_options(&mut self, open: bool) {
         self.options = open;
         self.section = None;
@@ -159,6 +175,8 @@ impl Session {
             let mut config = cfg.clone();
             config.route = None;
             self.history.push(Snapshot {
+                selection: self.selection.clone(),
+                selection_scope: self.selection_scope,
                 diagram: self.diagram,
                 config,
                 shown: self.shown,
@@ -188,6 +206,8 @@ impl Session {
         cfg.route = self.routes.iter().find(|r| r.id == cfg.imported).cloned();
         self.shown = old.shown;
         self.diagram = old.diagram;
+        self.selection = old.selection;
+        self.selection_scope = old.selection_scope;
         self.original = old.original;
         self.details = old.details;
         // History records reading positions, never the menu used to leave one.
@@ -220,7 +240,22 @@ pub struct Input {
     pub missing: usize,
 }
 impl Input {
+    fn selected(ps: &[Passage], at: usize, selected: &str, scope: Option<usize>) -> Self {
+        let mut input = match scope {
+            Some(n) => Self::new(ps, at, n, None),
+            None => Self {
+                target: String::new(),
+                context: String::new(),
+                missing: 0,
+            },
+        };
+        input.target = selected.to_owned();
+        input
+    }
     pub fn for_book(book: &crate::book::Book, cfg: &Config, t: &Session) -> Self {
+        if let Some(selected) = &t.selection {
+            return Self::selected(&book.ps, book.journal.at, selected, t.selection_scope);
+        }
         if t.diagram {
             if let Some(d) = book.diagram() {
                 let mut input = Self::new(&book.ps, d.at, cfg.scope, None);
@@ -632,6 +667,64 @@ mod tests {
         assert_eq!(t.previous_label(), Some("Build up"));
         t.reset();
         assert_eq!(t.previous_label(), None);
+    }
+    #[test]
+    fn selection_uses_exact_text_and_requires_explicit_context() {
+        let selected = "Δ speed → effort\n  (p. 2)";
+        let ps: Vec<_> = ["before", &format!("other {selected} words"), "after"]
+            .into_iter()
+            .enumerate()
+            .map(|(page, text)| Passage {
+                page,
+                text: text.into(),
+                heading: String::new(),
+                blank: false,
+            })
+            .collect();
+        let cfg = Config {
+            scope: 3,
+            ..Default::default()
+        };
+        let input = Input::selected(&ps, 1, selected, None);
+        assert_eq!(input.target, selected);
+        assert!(input.context.is_empty());
+        let prompt = input.prompt(&cfg, "How?");
+        assert!(prompt.ends_with(selected) && prompt.contains("How?"));
+        for extra in ["before", "other Δ", "words\n", "after"] {
+            assert!(!prompt.contains(extra));
+        }
+        for scope in 0..=3 {
+            let input = Input::selected(&ps, 1, selected, Some(scope));
+            assert_eq!(input.target, selected);
+            assert!(input.context.contains("other Δ"));
+            assert_eq!(input.context.contains("before"), scope > 0);
+            assert_eq!(input.context.contains("after"), scope == 3);
+        }
+    }
+    #[test]
+    fn selection_and_draft_survive_options_and_answer_history() {
+        let mut t = Session {
+            selection: Some("idea".into()),
+            question: "How?".into(),
+            ..Default::default()
+        };
+        assert!(t.editing_selection());
+        t.toggle_section(1);
+        assert!(!t.editing_selection());
+        t.set_options(false);
+        assert!(t.editing_selection());
+        t.answer = "answer".into();
+        assert!(!t.editing_selection());
+        let mut cfg = Config::default();
+        t.remember(&cfg, false);
+        t.selection_scope = Some(3);
+        t.question.clear();
+        t.previous(&mut cfg);
+        assert_eq!(t.selection.as_deref(), Some("idea"));
+        assert_eq!(t.selection_scope, None);
+        assert_eq!(t.question, "How?");
+        t.reset();
+        assert!(t.selection.is_none() && !t.editing_selection());
     }
     #[test]
     fn context_boundaries() {

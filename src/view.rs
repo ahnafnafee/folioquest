@@ -14,16 +14,19 @@ const TINT: [u32; PALETTES.len()] = [
     0xd2ebd4, 0xc8e3ff, 0xffddc6, 0x333456, 0x253e30, 0xf4e9f6, 0x391d40, 0xddf4ff, 0x142b46,
     0xffffff, 0x000000, 0xd3e7fa, 0x152e48,
 ];
-pub(crate) fn theme_logo(theme: usize) -> std::sync::Arc<gpui::Image> {
+pub(crate) fn logo_svg(theme: usize, for_gpui: bool) -> String {
     let (_, _, surface, _, _, accent, soft) = PALETTES[theme];
     // GPUI 0.2.2 passes SVG pixels directly to its BGRA texture, unlike PNGs.
-    let bgra = |rgb: u32| rgb.swap_bytes() >> 8;
+    let bgra = |rgb: u32| if for_gpui { rgb.swap_bytes() >> 8 } else { rgb };
     let (surface, accent, soft) = (bgra(surface), bgra(accent), bgra(soft));
-    let svg = include_str!("../assets/folioquest.svg")
+    include_str!("../assets/folioquest.svg")
         .replace("#0c5149", &format!("#{accent:06x}"))
         .replace("#fff9e9", &format!("#{surface:06x}"))
         .replace("#b3e7d4", &format!("#{soft:06x}"))
-        .replace("#ffbc55", &format!("#{surface:06x}"));
+        .replace("#ffbc55", &format!("#{surface:06x}"))
+}
+pub(crate) fn theme_logo(theme: usize) -> std::sync::Arc<gpui::Image> {
+    let svg = logo_svg(theme, true);
     std::sync::Arc::new(gpui::Image::from_bytes(
         gpui::ImageFormat::Svg,
         svg.into_bytes(),
@@ -219,6 +222,7 @@ fn command_icon(action: &Cmd) -> Option<&'static str> {
         }
         Cmd::Speak => "volume-2",
         Cmd::Bookmark => "bookmark",
+        Cmd::SavePlace => "check",
         Cmd::Restart => "rotate-ccw",
         Cmd::Return => "undo-2",
         Cmd::Pin => "pin",
@@ -263,6 +267,7 @@ impl Reader {
             &a,
             Cmd::Tutor(
                 crate::tutor::Command::Open
+                    | crate::tutor::Command::Selection
                     | crate::tutor::Command::Diagram
                     | crate::tutor::Command::Check
             ) | Cmd::Ocr(false)
@@ -721,24 +726,81 @@ impl Reader {
                     body = body.child(text("No recent papers yet.", 16., muted));
                 }
             } else {
-                body = body.child(text("Choose a paper", 30., ink));
+                if let Some(path) = self.s.recent.first() {
+                    let mut resume = col()
+                        .bg(rgb(TINT[self.s.theme]))
+                        .rounded(px(28.))
+                        .p_5()
+                        .child(text("Continue reading", 18., accent))
+                        .child(text(
+                            shorten(&path.file_stem().unwrap_or_default().to_string_lossy(), 110),
+                            25.,
+                            ink,
+                        ));
+                    if let Some(place) = self.s.recent_places.get(path) {
+                        resume = resume.child(metadata(place.label(), 14., muted));
+                    }
+                    body = body.child(resume.child(row().child(self.btn(
+                        cx,
+                        "Resume latest",
+                        File(path.clone()),
+                        true,
+                    ))));
+                } else {
+                    body = body.child(text("Choose a paper", 30., ink));
+                }
             }
             if self.panel != Panel::Recent || self.book.is_some() {
-                body = body.child(row().child(self.btn(cx, "Open PDF", Open, true)));
+                body = body.child(row().child(self.btn(
+                    cx,
+                    "Open PDF",
+                    Open,
+                    self.s.recent.is_empty(),
+                )));
             }
             if !self.s.recent.is_empty() {
-                if self.panel != Panel::Recent {
-                    body = body.child(text("Recent papers", 18., accent));
+                let home = self.panel != Panel::Recent;
+                if home && self.s.recent.len() > 1 {
+                    body = body.child(text("Other recent papers", 18., accent));
                 }
-                for path in &self.s.recent {
-                    body = body.child(self.btn(
-                        cx,
-                        shorten(&path.file_name().unwrap_or_default().to_string_lossy(), 80),
-                        File(path.clone()),
-                        false,
-                    ))
+                for (index, path) in self.s.recent.iter().enumerate().skip(usize::from(home)) {
+                    let same = self.book.as_ref().is_some_and(|b| b.path == *path);
+                    let action = if same {
+                        Show(Panel::Read)
+                    } else {
+                        File(path.clone())
+                    };
+                    let mut title = col().gap_1().min_w(px(0.)).flex_1().child(text(
+                        shorten(&path.file_stem().unwrap_or_default().to_string_lossy(), 96),
+                        17.,
+                        ink,
+                    ));
+                    if let Some(place) = self.s.recent_places.get(path) {
+                        title = title.child(metadata(place.label(), 14., muted));
+                    }
+                    body = body.child(
+                        row()
+                            .id(("recent", index))
+                            .w_full()
+                            .flex_nowrap()
+                            .p_4()
+                            .rounded(px(18.))
+                            .bg(rgb(PALETTES[self.s.theme].2))
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(rgb(soft)))
+                            .child(title)
+                            .when(same, |d| d.child(text("Open", 14., accent)))
+                            .child(icon("chevron-right", accent, 18.))
+                            .on_click(cx.listener(move |r, _, _, cx| r.action(action.clone(), cx))),
+                    );
                 }
-                body = body.child(self.btn(cx, "Clear recent paths", Forget, false))
+                if !home {
+                    body = body.child(
+                        row()
+                            .child(self.btn(cx, "Clear recent list", Forget, false))
+                            .child(text("Keeps saved places and notes.", 14., muted)),
+                    );
+                }
             }
             return body.child(text(
                 "Open with Ctrl+O or drop a PDF on the executable in File Explorer.",
@@ -868,6 +930,7 @@ impl Reader {
                 ));
             }
             let mut paper = group("Paper")
+                .child(entry("Save place   Ctrl+S", SavePlace))
                 .child(entry("Source", Show(Panel::Source)))
                 .child(entry("Pages", Show(Panel::Map)))
                 .child(entry("Find   Ctrl+F", Show(Panel::Find)))
@@ -899,7 +962,7 @@ impl Reader {
                     },
                     reading,
                 ),
-                ("Paper", "Pages, search, notes, export", paper),
+                ("Paper", "Save place, pages, search, notes, export", paper),
                 ("Library", "Open or switch papers", library),
             ] {
                 if self.section.is_none() || self.section == Some(title) {
@@ -972,11 +1035,13 @@ impl Reader {
  }
  }
 
+ let selecting=self.selected_passage().is_some() && !self.passage_selection.dragging;
+ let explain=||if selecting{self.btn(cx,"Explain selection   E",Tutor(crate::tutor::Command::Selection),false)}else{self.btn(cx,"Explain   E",Tutor(crate::tutor::Command::Open),false)};
  let label_only=b.diagram().is_some_and(|d| d.caption.starts_with(p.text.trim()) && p.text.trim().len()<=d.label.len()+2);
  if self.s.mode==3{
- if !label_only{body=body.child(self.passage(&p.text,ink).w(width).py_3());}
- if b.diagram().is_some(){return body.child(self.diagram_view(cx,width,false))}
- let action = self.btn(cx,"Explain   E",Tutor(crate::tutor::Command::Open),false);
+ if !label_only{body=body.child(self.selectable_passage(cx).w(width).py_3());}
+ if b.diagram().is_some(){if selecting{body=body.child(row().justify_center().child(explain()))}return body.child(self.diagram_view(cx,width,false))}
+ let action = explain();
  return body.child(row().w(width).justify_center().child(action))
  }
  if self.s.mode==2{
@@ -991,12 +1056,12 @@ impl Reader {
  .font_family(FONTS[self.s.font]).font_weight(gpui::FontWeight::NORMAL)
  .line_height(px(previous_size*self.s.space as f32/10.)));
  }}
- if !label_only{body=body.child(div().h(px(2.)).bg(rgb(soft))).child(self.passage(&p.text,ink).border_l_4().border_color(rgb(accent)).pl_4());}
+ if !label_only{body=body.child(div().h(px(2.)).bg(rgb(soft))).child(self.selectable_passage(cx).border_l_4().border_color(rgb(accent)).pl_4());}
  if b.diagram().is_some(){body=body.child(self.diagram_view(cx,width,false))}
  if let Some(note)=j.notes.get(&i){body=body.child(text(format!("My note   ·   {note}"),16.,ink).bg(rgb(soft)).p_3().rounded_lg())}
- if self.s.mode!=1{
+ if self.s.mode!=1||selecting{
  let mut actions=row().justify_center();
- if b.diagram().is_none(){actions=actions.child(self.btn(cx,"Explain   E",Tutor(crate::tutor::Command::Open),false))}
+ if b.diagram().is_none()||selecting{actions=actions.child(explain())}
  if self.s.mode==0 {
  actions=actions.child(self.btn(cx,"I'm lost   H",Show(Panel::Help),false)).child(self.btn(cx,if j.pin.is_some(){"Release pin"}else{"Pin passage"},Pin,false));
  }
@@ -1081,6 +1146,8 @@ impl Reader {
 }
 impl Render for Reader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(windows)]
+        self.window_icon.sync(window, self.s.theme);
         use Cmd::*;
         self.prepare_diagram(cx);
         self.serial.set(0);

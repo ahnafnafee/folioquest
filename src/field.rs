@@ -15,7 +15,7 @@ pub struct Selection {
     dragging: bool,
 }
 
-fn stops(s: &str) -> Vec<usize> {
+pub(crate) fn stops(s: &str) -> Vec<usize> {
     s.grapheme_indices(true)
         .map(|(i, _)| i)
         .chain([s.len()])
@@ -71,7 +71,7 @@ impl Selection {
     }
 }
 
-fn hit(layout: &TextLayout, pos: Point<Pixels>, edges: &[usize], masked: bool) -> usize {
+pub(crate) fn hit(layout: &TextLayout, pos: Point<Pixels>, edges: &[usize], masked: bool) -> usize {
     let raw = layout.index_for_position(pos);
     let idx = *raw.as_ref().unwrap_or_else(|i| i);
     let mut n = if masked {

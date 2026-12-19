@@ -14,12 +14,15 @@ final class Ask {
     private static final String[] TASKS={"Step by step","Plain language","Define terms","Game example","Connect to FlowGate","Quick check"};
     private static final String[] HELP={"Build from one idea to the next.","Restate the idea in simple words.","Explain unfamiliar words in context.","See the idea in a game.","Compare the evidence with your research.","Choose an answer, then check why."};
     private static final String[] SCOPES={"This passage","Previous three and this passage","Everything so far","Whole paper"};
+    private static final String[] SELECTION_SCOPES={"Selection only","Full passage","Previous three and this passage","Everything so far","Whole paper"};
     private static final String[] STEPS={"Main idea","How it fits together","What you need to know","How it works","Game example","Check your understanding"};
     private static final int MAIN=0, OPTIONS=1, TASK=2, SCOPE=3, MODEL=4, QUESTION=5;
     private final Reader r;
     private final Dialog dialog;
     private final int page, pos;
     private final String target;
+    private final String[] scopes;
+    private final String original;
     private final Figures figure;
     private LinearLayout body;
     private String base, model, error="";
@@ -36,14 +39,18 @@ final class Ask {
         String[] parts={};
     }
 
-    Ask(Reader reader){this(reader,null);}
-    Ask(Reader reader,Figures match){
+    Ask(Reader reader){this(reader,null,null);}
+    Ask(Reader reader,Figures match){this(reader,match,null);}
+    static Ask forSelection(Reader reader,String selected){return new Ask(reader,null,selected);}
+    private Ask(Reader reader,Figures match,String selected){
         r=reader;
         dialog=new Dialog(r);
         page=r.page;
         pos=r.pos;
         figure=match;
-        target=match==null?(r.part<0?r.passages.get(pos):r.pieces()[r.part]):
+        original=selected==null?null:r.passages.get(pos);
+        scopes=selected==null?SCOPES:SELECTION_SCOPES;
+        target=selected!=null?selected:match==null?(r.part<0?r.passages.get(pos):r.pieces()[r.part]):
             r.passages.get(pos)+"\n"+match.name+" on page "+(match.page+1)+" "+match.caption+
             (match.description.isEmpty()?"":"\nPage "+(match.descriptionPage+1)+" "+match.description);
         base=r.prefs.getString("askBase",Model.DEFAULT_BASE);
@@ -166,10 +173,11 @@ final class Ask {
         dialog.setContentView(scroll);
         body.addView(r.metadata("From page "+(page+1)+(screen==MAIN?"":" · "+TASKS[lesson.task]),r.palette.accent));
         if(screen==MAIN){
-            line("“"+brief(target)+"”",16,r.palette.muted,false);
+            line("“"+(original==null?brief(target):target)+"”",16,r.palette.muted,false);
             if(figure!=null)line(figure.name+"   ·   Passage, caption and related text only. No image is sent.",15,r.palette.accent,true);
-            if(!lesson.question.isEmpty())line("You asked   ·   "+lesson.question,17,r.palette.ink,true);
-            if(lesson.parts.length>0||pending!=null)line(SCOPES[lesson.scope],15,r.palette.muted,false);
+            if(!lesson.question.isEmpty()&&(original==null||lesson.parts.length>0||pending!=null))
+                line("You asked   ·   "+lesson.question,17,r.palette.ink,true);
+            if(lesson.parts.length>0||pending!=null)line(scopes[lesson.scope],15,r.palette.muted,false);
         }
         if(pending!=null){
             heading("Waiting for the model");
@@ -183,7 +191,7 @@ final class Ask {
             case OPTIONS:
                 heading("Options");
                 row("What do you need?",TASKS[lesson.task],arrow,()->render(TASK));
-                row("Context",SCOPES[lesson.scope],arrow,()->render(SCOPE));
+                row("Context",scopes[lesson.scope],arrow,()->render(SCOPE));
                 row("Model",model.isEmpty()?"Choose a model":model,arrow,()->render(MODEL));
                 row("Question",lesson.draft!=null&&!lesson.draft.equals(lesson.question)?"Unsaved draft":
                     lesson.question.isEmpty()?"Optional":brief(lesson.question),arrow,()->render(QUESTION));
@@ -191,7 +199,7 @@ final class Ask {
             case TASK: case SCOPE:
                 boolean task=screen==TASK;
                 heading(task?"What do you need?":"How much should the model see?");
-                String[] names=task?TASKS:SCOPES;
+                String[] names=task?TASKS:scopes;
                 for(int i=0;i<names.length;i++){
                     int n=i;
                     row(names[i],task?HELP[i]:"",i==(task?lesson.task:lesson.scope)?R.drawable.ic_check:0,
@@ -252,14 +260,25 @@ final class Ask {
         if(parts.length==0){
             heading(TASKS[lesson.task]);
             if(lesson.task==4)line("Can cycling telemetry predict self-reported absorption?",17,r.palette.accent,true);
-            if(model.isEmpty()){
-                line("Choose a model before sending any text.",15,r.palette.muted,false);
-                actions("Set up",R.drawable.ic_pc,()->render(MODEL));
-            }else{
-                line("Ask sends your text and question to "+model+" at "+base+".",15,r.palette.muted,false);
-                line(SCOPES[lesson.scope],16,r.palette.accent,true);
-                actions("Ask",R.drawable.ic_next,this::send);
+            if(model.isEmpty())line("Choose a model before sending any text.",15,r.palette.muted,false);
+            else line("Ask sends your text and question to "+model+" at "+base+".",15,r.palette.muted,false);
+            if(!model.isEmpty()||original!=null)line(scopes[lesson.scope],16,r.palette.accent,true);
+            if(original!=null){
+                Lesson editing=lesson;
+                EditText q=input("Question (optional)",editing.question,
+                    InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                q.setHint("What would you like to understand?");
+                q.setMinLines(2);q.setMaxLines(5);
+                q.addTextChangedListener(new android.text.TextWatcher(){
+                    public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                    public void onTextChanged(CharSequence s,int start,int before,int count){}
+                    public void afterTextChanged(android.text.Editable s){
+                        editing.question=s.toString();editing.draft=null;
+                    }
+                });
             }
+            if(model.isEmpty())actions("Set up",R.drawable.ic_pc,()->render(MODEL));
+            else actions("Ask",R.drawable.ic_next,this::send);
         }else if(lesson.task==5 && parts.length==5){
             heading("Quick check");prose(parts[0]);
             for(int i=1;i<=3;i++){
@@ -289,7 +308,7 @@ final class Ask {
         java.io.File file=r.file;
         pending=new FutureTask<>(()->{
             String result;
-            try{result=client.ask(file,page,pos,target,scope,task,question);}
+            try{result=client.ask(file,page,pos,target,scope,task,question,original);}
             catch(IOException e){String reason=e.getMessage();r.runOnUiThread(()->finish(token,null,reason));return;}
             catch(RuntimeException e){r.runOnUiThread(()->finish(token,null,"The model did not respond."));return;}
             String answer=result.replaceAll("[\\[(]p\\.\\s*(\\d+)[\\])]","(page $1)");

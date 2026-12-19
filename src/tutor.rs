@@ -2,6 +2,8 @@ use crate::{Panel, Reader, explain::*, providers};
 use gpui::Context;
 #[derive(Clone)]
 pub enum Command {
+    Selection,
+    SelectionScope(Option<usize>),
     Diagram,
     SendImage,
     Original,
@@ -35,7 +37,7 @@ fn select_task(t: &mut Session, cfg: &mut Config, n: usize, has_guide: bool) -> 
     }
     t.remember(
         cfg,
-        !t.diagram && cfg.task == 0 && t.fragment.is_none() && has_guide,
+        t.selection.is_none() && !t.diagram && cfg.task == 0 && t.fragment.is_none() && has_guide,
     );
     cfg.task = n;
     true
@@ -96,6 +98,17 @@ impl Reader {
     pub fn tutor_action(&mut self, c: Command, cx: &mut Context<Self>) {
         use Command::*;
         let Some(book) = &self.book else { return };
+        let selection = if matches!(c, Selection) {
+            let Some(text) = self
+                .selected_passage()
+                .filter(|s| !s.trim().is_empty() && !book.current().blank)
+            else {
+                return;
+            };
+            Some(text.to_owned())
+        } else {
+            None
+        };
         let image_path = if matches!(c, SendImage) {
             self.diagram_path()
         } else {
@@ -132,7 +145,7 @@ impl Reader {
                 t.field = Some("reason");
                 return;
             }
-            Open | Check | Diagram => {
+            Open | Check | Diagram | Selection => {
                 let check = matches!(c, Check);
                 let diagram = matches!(c, Diagram);
                 if diagram && book.diagram().is_none() {
@@ -145,6 +158,8 @@ impl Reader {
                         return;
                     }
                     t.remember(cfg, false);
+                    t.selection = None;
+                    t.selection_scope = None;
                     t.diagram = diagram;
                     t.set_options(false);
                     t.fragment = None;
@@ -155,6 +170,7 @@ impl Reader {
                 let fragment = (self.panel == Panel::Split).then_some(self.word);
                 self.stop();
                 self.tutor.reset();
+                self.tutor.selection = selection;
                 self.tutor.diagram = diagram;
                 self.tutor.fragment = fragment;
                 self.panel = Panel::Explain;
@@ -302,6 +318,14 @@ impl Reader {
                 self.edit.clear();
                 return;
             }
+            SelectionScope(scope) => {
+                t.set_options(false);
+                if t.selection.is_some() && t.selection_scope != scope {
+                    t.remember(cfg, false);
+                    t.selection_scope = scope;
+                }
+                return;
+            }
             Scope(n) => {
                 t.set_options(false);
                 if cfg.scope == n {
@@ -314,7 +338,7 @@ impl Reader {
                 if !select_task(t, cfg, n, book.guide().is_some()) {
                     return;
                 }
-                if !t.diagram && n == 5 && t.fragment.is_none() {
+                if t.selection.is_none() && !t.diagram && n == 5 && t.fragment.is_none() {
                     if let Some(g) = book.guide() {
                         t.answer = g.check.clone();
                         t.offline = true;

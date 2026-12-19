@@ -4,14 +4,18 @@ mod diagrams;
 mod explain;
 mod export;
 mod field;
+mod history;
 mod icons;
 mod model;
 mod pdf;
 mod providers;
+mod selection;
 mod system;
 mod tutor;
 mod view;
 mod vision;
+#[cfg(windows)]
+mod windows_icon;
 
 use book::Book;
 use gpui::{
@@ -74,6 +78,7 @@ enum Action {
     Ocr(bool),
     UndoOcr,
     Forget,
+    SavePlace,
     Reset,
 }
 enum Work {
@@ -83,11 +88,14 @@ enum Work {
     Export,
 }
 struct Reader {
+    pub passage_selection: selection::PassageSelection,
     pub diagram_cache: view::DiagramCache,
     tutor: explain::Session,
     tutor_origin: Panel,
     recall_draft: String,
     logos: [std::sync::Arc<gpui::Image>; PALETTES.len()],
+    #[cfg(windows)]
+    window_icon: windows_icon::WindowIcon,
     offset: usize,
     papers: Vec<PathBuf>,
     focus: FocusHandle,
@@ -165,11 +173,14 @@ impl Reader {
         s.wpm = s.wpm.clamp(50, 500);
         s.width = s.width.clamp(460, 1050);
         Self {
+            passage_selection: Default::default(),
             diagram_cache: Default::default(),
             tutor: Default::default(),
             tutor_origin: Panel::Read,
             recall_draft: String::new(),
             logos: std::array::from_fn(view::theme_logo),
+            #[cfg(windows)]
+            window_icon: Default::default(),
             offset: 0,
             papers: vec![],
             focus,
@@ -202,13 +213,15 @@ impl Reader {
         }
     }
     fn persist(&mut self) {
-        let prefs = system::store(&system::home().join("preferences.json"), &self.s);
         let doc = self
             .book
-            .as_ref()
-            .map(|b| system::store(&b.save_path, &b.journal));
-        if prefs.is_err() || matches!(doc, Some(Err(_))) {
+            .as_mut()
+            .map(|b| b.save_place(&mut self.s, self.zoom, self.return_at));
+        let prefs = system::store(&system::home().join("preferences.json"), &self.s);
+        if matches!(doc, Some(Err(_))) {
             self.status = "Unable to save progress. Check your local app data folder.".into()
+        } else if prefs.is_err() {
+            self.status = "Could not save recent papers or preferences.".into()
         }
     }
     fn task(
@@ -229,17 +242,20 @@ impl Reader {
  r.busy=false;r.status.clear();
  match result{
  Ok(Work::Open(mut b))=>{
+ r.passage_selection=Default::default();
  if r.s.mode==3 && !b.save_path.exists(){
  b.journal.at=abstract_start(&b.ps).unwrap_or(0);b.journal.start=b.journal.at;
  }
- r.s.recent.retain(|p|p!=&b.path);r.s.recent.insert(0,b.path.clone());r.s.recent.truncate(10);
+ r.s.opened(&b.path);
  let missing=b.ps.iter().filter(|p|p.blank).count();
  if missing>0 && !b.current().blank {r.status=format!("{missing} page(s) without text. Use More → Source for OCR.")}
- r.zoom=800;r.word=0;r.visible=false;r.recall_draft.clear();
- r.book=Some(b);r.panel=Panel::Read;r.preview=None;r.return_at=None;r.edit.clear();r.pending=None;
+ (r.zoom,r.return_at)=b.journal.resume_view(b.ps.len());
+ r.word=0;r.visible=false;r.recall_draft.clear();
+ r.book=Some(b);r.panel=Panel::Read;r.preview=None;r.edit.clear();r.pending=None;
  }
  Ok(Work::Preview(path,w,h))=>{r.preview=Some((path,w,h));r.panel=Panel::Source;}
  Ok(Work::Ocr(rows))=>{
+ r.passage_selection=Default::default();
  let len=rows.len();
  if let Some(b)=&mut r.book{let page=b.current().page;for(n,t)in rows{b.update_ocr(n,Some(t));}b.journal.at=b.page_start(page);}
  r.return_at=None;r.panel=Panel::Read;r.status=format!("OCR added to {len} page(s). Check names, numbers and equations against Source.");
@@ -355,6 +371,7 @@ impl Reader {
         }
     }
     fn position(&mut self, n: usize, remember: bool) {
+        self.passage_selection = Default::default();
         self.recall_draft.clear();
         self.edit.clear();
         self.tutor.reset();
@@ -449,7 +466,10 @@ impl Reader {
             Tutor(cmd) => {
                 if matches!(
                     &cmd,
-                    tutor::Command::Open | tutor::Command::Check | tutor::Command::Diagram
+                    tutor::Command::Open
+                        | tutor::Command::Check
+                        | tutor::Command::Diagram
+                        | tutor::Command::Selection
                 ) && matches!(
                     self.panel,
                     Panel::Read | Panel::More | Panel::Help | Panel::Recall | Panel::Split
@@ -460,8 +480,16 @@ impl Reader {
                         self.recall_draft = std::mem::take(&mut self.edit);
                     }
                 }
+                let drafting = self.panel == Panel::Explain && self.tutor.editing_selection();
+                if drafting {
+                    self.tutor.question.clone_from(&self.edit);
+                }
                 let old_editor = (self.panel, self.tutor.field);
                 self.tutor_action(cmd, cx);
+                if self.panel == Panel::Explain && self.tutor.editing_selection() && !drafting {
+                    self.edit.clone_from(&self.tutor.question);
+                    self.field = Default::default();
+                }
                 if old_editor != (self.panel, self.tutor.field) {
                     self.field = Default::default();
                 }
@@ -502,7 +530,16 @@ impl Reader {
             Section(key) => {
                 self.section = (self.section != Some(key)).then_some(key);
             }
-            Forget => self.s.recent.clear(),
+            Forget => {
+                self.s.forget_history();
+                self.status =
+                    "Recent list cleared. Your saved places and notes are still available.".into();
+            }
+            SavePlace => {
+                if let Some(b) = &self.book {
+                    self.status = format!("Place saved   ·   {}", b.place().label());
+                }
+            }
             Reset => reset_appearance(&mut self.s),
             Set(name, v) => match name {
                 "font" => self.s.font = v as usize,
@@ -670,6 +707,7 @@ impl Reader {
                 let b = self.book.as_mut().unwrap();
                 let n = b.current().page;
                 b.update_ocr(n, None);
+                self.passage_selection = Default::default();
                 self.panel = Panel::Read;
                 self.return_at = None
             }
@@ -775,6 +813,15 @@ impl Reader {
             return;
         }
         let k = &e.keystroke;
+        if self.panel == Panel::Read && self.selection_key(e, cx) {
+            return;
+        }
+        if self.panel == Panel::Explain && self.tutor.editing_selection() && k.key != "escape" {
+            if k.key != "enter" {
+                self.field_key(e, cx);
+            }
+            return;
+        }
         let editing = matches!(
             self.panel,
             Panel::Find | Panel::Note | Panel::Password | Panel::Library | Panel::Models
@@ -800,6 +847,8 @@ impl Reader {
             }
             "escape" => Action::Show(Panel::Read),
             "enter" if self.panel == Panel::Recall => Action::Reveal,
+            "s" if k.modifiers.control && self.panel == Panel::Note => Action::Go,
+            "s" if k.modifiers.control && !editing && self.book.is_some() => Action::SavePlace,
             "enter" if self.tutor.field.is_some() || self.panel == Panel::Models => {
                 Action::Tutor(tutor::Command::Save)
             }

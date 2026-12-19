@@ -22,10 +22,13 @@ if '--counters' in sys.argv:
     fixture.write_text(fixture.read_text(encoding='utf8').replace('COUNTERS_ONLY=false','COUNTERS_ONLY=true'),encoding='utf8')
 for name in ['settings.gradle','gradle.properties','build.gradle','AndroidManifest.xml']:
     source=(android/name).read_text()
+    source=source.replace('android:label="FolioQuest"','android:label="Reader QA"')
     source=source.replace('applicationId "app.folioquest.reader"',f'applicationId "{package}"').replace('.Reader"','.MatrixReader"')
     source=source.replace("'../assets'",repr((android.parent/'assets').as_posix())).replace("assets.srcDirs = [","assets.srcDirs = ['assets',")
     (project/name).write_text(source)
 reader=project/'src/Reader.java'
+launcher=project/'src/Launcher.java'
+launcher.write_text(launcher.read_text(encoding='utf8').replace('this,Reader.class','this,MatrixReader.class').replace('setLabel("FolioQuest")','setLabel("Reader QA")'),encoding='utf8')
 ask=project/'src/Ask.java'
 ask.write_text(ask.read_text(encoding='utf8').replace('dialog=new Dialog(r);','dialog=r.menuWindow=new Dialog(r);'),encoding='utf8')
 reader.write_text(reader.read_text().replace('public final class Reader extends Activity {','public class Reader extends Activity { Dialog menuWindow;').replace('Dialog dialog=new Dialog(this);','Dialog dialog=menuWindow=new Dialog(this);'))
@@ -38,14 +41,17 @@ for name in ('01-prose','02-columns','03-equations','04-figures','05-scan','06-l
 run(str(android/'gradlew.bat'),'--offline','--console=plain','assembleDebug')
 device('install',str(next((project/'build/outputs/apk/debug').glob('*.apk'))))
 device('open',package,'--relaunch','--no-test-ime')
-device('wait','text','Matrix complete','90000')
+device('wait','text','Matrix complete','180000')
 raw=subprocess.check_output(['adb','-s',serial,'exec-out','run-as',package,'tar','-cf','-','files/evidence'])
 with tarfile.open(fileobj=io.BytesIO(raw)) as t:
     for item in t:
         if '--counters' in sys.argv and Path(item.name).name!='counters.png':continue
         if item.isfile(): (out/Path(item.name).name).write_bytes(t.extractfile(item).read())
 if '--counters' in sys.argv: sys.exit(0)
-print((out/'log.txt').read_text(encoding='utf8')[:1400])
+log=(out/'log.txt').read_text(encoding='utf8')
+print(log[:1400])
+failures=[row for row in log.splitlines() if row.startswith(('MISSING','TIMEOUT'))]
+if failures: raise RuntimeError('\n'.join(failures))
 for name,files in [('themes',sorted(out.glob('theme-*.png'))+sorted(out.glob('dark-*.png'))),('contact', sorted(out.glob('0*.png'))),('interactions',[out/(p+'.png') for p in 'menu source source-next source-back part next resume back scrolled text scan previous'.split()])]:
     sheet=Image.new('RGB',(6*202,((len(files)+5)//6)*468),'#ffffff')
     draw=ImageDraw.Draw(sheet)
