@@ -112,10 +112,13 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - name: Install Android SDK and test reader logic
+      - name: Check Android SDK and test reader logic
         run: |
-          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
           jar="$ANDROID_HOME/platforms/android-36/android.jar"
+          if [[ ! -f "$jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          fi
+          python3 tests/launcher.py
           mkdir -p build/check
           javac -encoding UTF-8 -d build/check -cp "$jar" src/{Library,Passages,Figures,Model,Palette,RecentPapers}.java tests/{Pairing,Passages,Figures,Model,Palette,History}Test.java
           for suite in Pairing Passages Figures Model Palette History; do
@@ -153,7 +156,11 @@ jobs:
         with:
           name: Android-unsigned
           path: unsigned
-      - run: sdkmanager 'build-tools;36.0.0'
+      - name: Check signing tools
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+          fi
       - name: Sign APK and verify the pinned certificate
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}

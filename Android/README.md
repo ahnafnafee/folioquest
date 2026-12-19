@@ -8,6 +8,8 @@ Long-press a word in a passage or phrase, adjust the selection handles, then tap
 
 Choose **Theme** on the home screen or **More → Reading settings → Theme** while reading. In the original page view, choose **More → Theme**. The thirteen color choices match Windows, including high-contrast and blue variants. Your phone remembers its choice. Original PDF pages keep their printed colors.
 
+The app drawer and Recents use the selected book icon. Android launchers control icon caching and pinned shortcuts. If an older home-screen shortcut disappears after a theme switch, drag FolioQuest back from the app drawer.
+
 When a passage mentions a numbered figure or table, tap **View Figure** or **View Table**. The reader looks for a nearby matching caption in the PDF, displays its original page and shows a passage mentioning the same number when available. Tap the page to zoom and drag to pan. **Return to passage** restores your place. Caption detection uses extracted text and may miss unusual layouts or scans. This works offline.
 
 Choose **Open a PDF** to browse Files, or choose FolioQuest when opening a PDF in another app. Back and Next move through the paper. **More → Break it down** shows one phrase at a time. **More → Page and paper** shows the original page, starts the page over or lets you choose another paper. Android Back leaves a phrase, original page, recall or figure before leaving the reader. Resume remembers the current phrase or original-page mode. Pages with no extractable text open in the original view.
