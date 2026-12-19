@@ -1,0 +1,26 @@
+plugins { id 'com.android.application' version '9.1.0' }
+dependencies { implementation 'com.google.android.gms:play-services-code-scanner:16.1.0' }
+android {
+    namespace 'app.folioquest.reader'
+    compileSdk 36
+    defaultConfig {
+        applicationId "app.folioquest.reader"
+        minSdk 35
+        targetSdk 36
+        versionCode 1
+        versionName "0.1"
+    }
+    sourceSets.main {
+        manifest.srcFile "AndroidManifest.xml"
+        java.srcDirs = ['src']
+        assets.srcDirs = ['build/generated/identity/fonts']
+        res.srcDirs = ['res','build/generated/identity/res']
+    }
+}
+tasks.register('copyIdentity', Copy) {
+    from('../assets') { include 'Google-Sans-OFL.txt','google-sans.ttf','google-sans-mono.ttf'; into 'fonts' }
+    from('../assets') { include 'lucide/LICENSE*'; into 'fonts' }
+    from('../assets') { include 'folioquest.png'; into 'res/drawable-nodpi' }
+    into layout.buildDirectory.dir('generated/identity')
+}
+tasks.named('preBuild').configure { dependsOn 'copyIdentity' }

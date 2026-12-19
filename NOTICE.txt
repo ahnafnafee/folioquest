@@ -1,0 +1,9 @@
+Folio Quest 0.1.0 · Windows source project
+The source archive includes no third-party runtime binaries. The build downloads
+dependencies and produces a local, unsigned application for personal use.
+GPUI 0.2.2, Apache-2.0, https://crates.io/crates/gpui/0.2.2
+PDFium is acquired via pypdfium2 5.13.0 for Windows x64.
+https://pypi.org/project/pypdfium2/5.13.0/
+See PDFium-licenses in a completed build for the bundled notices.
+Other dependencies and versions are enumerated in the generated Cargo.lock.
+Before distributing binaries, review third-party licensing and collect required notices.

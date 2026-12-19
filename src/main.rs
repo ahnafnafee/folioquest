@@ -1,0 +1,1044 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod book;
+mod diagrams;
+mod explain;
+mod export;
+mod field;
+mod icons;
+mod model;
+mod pdf;
+mod providers;
+mod system;
+mod tutor;
+mod view;
+mod vision;
+
+use book::Book;
+use gpui::{
+    App, Application, Bounds, Context, FocusHandle, KeyDownEvent, Timer, WindowBounds,
+    WindowOptions, prelude::*, px, size,
+};
+use model::*;
+use std::{cell::Cell, path::PathBuf, process::Child, time::Duration};
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Panel {
+    More,
+    Explain,
+    Providers,
+    Models,
+    Read,
+    Library,
+    Recall,
+    Split,
+    Settings,
+    Map,
+    Find,
+    Note,
+    Notes,
+    Help,
+    Source,
+    Challenge,
+    Password,
+    Pace,
+    Export,
+    Recent,
+}
+#[derive(Clone)]
+enum Action {
+    Tutor(tutor::Command),
+    ResumeOrigin,
+    Browse(usize),
+    Folder,
+    Library,
+    Restart,
+    Continue,
+    Open,
+    File(PathBuf),
+    Show(Panel),
+    Next(i32),
+    Jump(usize),
+    Return,
+    Page(i32),
+    Bookmark,
+    Pin,
+    Go,
+    Zoom(i32),
+    Set(&'static str, i32),
+    TogglePrev,
+    Speak,
+    Play,
+    Answer(bool),
+    Reveal,
+    Section(&'static str),
+    Export,
+    Ocr(bool),
+    UndoOcr,
+    Forget,
+    Reset,
+}
+enum Work {
+    Open(Book),
+    Preview(PathBuf, u32, u32),
+    Ocr(Vec<(usize, String)>),
+    Export,
+}
+struct Reader {
+    pub diagram_cache: view::DiagramCache,
+    tutor: explain::Session,
+    tutor_origin: Panel,
+    recall_draft: String,
+    logos: [std::sync::Arc<gpui::Image>; PALETTES.len()],
+    offset: usize,
+    papers: Vec<PathBuf>,
+    focus: FocusHandle,
+    book: Option<Book>,
+    s: Settings,
+    panel: Panel,
+    edit: String,
+    field: field::Selection,
+    status: String,
+    busy: bool,
+    pending: Option<PathBuf>,
+    preview: Option<(PathBuf, u32, u32)>,
+    zoom: i32,
+    return_at: Option<(usize, usize)>,
+    visible: bool,
+    section: Option<&'static str>,
+    tick: u64,
+    word: usize,
+    running: bool,
+    speech: Option<Child>,
+    serial: Cell<usize>,
+}
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.stop()
+    }
+}
+use view::recall_group;
+
+#[test]
+fn front_matter_is_readable_but_does_not_count_toward_recall() {
+    let ps: Vec<_> = [
+        "Title", "Authors", "Abstract", "First.", "Second.", "Third.",
+    ]
+    .into_iter()
+    .map(|s| Passage {
+        text: s.into(),
+        heading: String::new(),
+        page: 0,
+        blank: false,
+    })
+    .collect();
+    let mut j = Journal::default();
+    for i in 0..3 {
+        j.at = i;
+        assert_eq!(recall_group(&ps, &j, 1), None);
+        assert_eq!(recall_group(&ps, &j, 3), None);
+    }
+    j.start = 2;
+    j.at = 3;
+    assert_eq!(recall_group(&ps, &j, 3), Some((vec![3], 3)));
+    assert_eq!(recall_group(&ps, &j, 0), None);
+    j.start = 3;
+    j.at = 5;
+    assert_eq!(recall_group(&ps, &j, 3), Some((vec![3, 4, 5], 3)));
+    assert_eq!(
+        recall_group(&ps[..2], &Journal::default(), 3),
+        Some((vec![0], 2))
+    );
+}
+
+impl Reader {
+    fn new(focus: FocusHandle) -> Self {
+        let mut s: Settings = system::load(&system::home().join("preferences.json"));
+        s.explainer.normalize();
+        s.font %= FONTS.len();
+        s.theme %= PALETTES.len();
+        s.mode %= 4;
+        s.size = s.size.clamp(16, 44);
+        s.space = s.space.clamp(14, 24);
+        s.goal = s.goal.clamp(1, 20);
+        if !matches!(s.interval, 0 | 1 | 3 | 5) {
+            s.interval = 0;
+        }
+        s.wpm = s.wpm.clamp(50, 500);
+        s.width = s.width.clamp(460, 1050);
+        Self {
+            diagram_cache: Default::default(),
+            tutor: Default::default(),
+            tutor_origin: Panel::Read,
+            recall_draft: String::new(),
+            logos: std::array::from_fn(view::theme_logo),
+            offset: 0,
+            papers: vec![],
+            focus,
+            book: None,
+            s,
+            panel: Panel::Read,
+            edit: String::new(),
+            field: Default::default(),
+            status: String::new(),
+            busy: false,
+            pending: None,
+            preview: None,
+            zoom: 800,
+            return_at: None,
+            visible: false,
+            section: None,
+            tick: 0,
+            word: 0,
+            running: false,
+            speech: None,
+            serial: Cell::new(0),
+        }
+    }
+    fn stop(&mut self) {
+        self.tick += 1;
+        self.running = false;
+        if let Some(mut child) = self.speech.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+    fn persist(&mut self) {
+        let prefs = system::store(&system::home().join("preferences.json"), &self.s);
+        let doc = self
+            .book
+            .as_ref()
+            .map(|b| system::store(&b.save_path, &b.journal));
+        if prefs.is_err() || matches!(doc, Some(Err(_))) {
+            self.status = "Unable to save progress. Check your local app data folder.".into()
+        }
+    }
+    fn task(
+        &mut self,
+        cx: &mut Context<Self>,
+        msg: &str,
+        job: impl FnOnce() -> anyhow::Result<Work> + Send + 'static,
+    ) {
+        self.busy = true;
+        self.status = msg.into();
+        let (tx, rx) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let _ = tx.send_blocking(job());
+        });
+        cx.spawn(async move|this,cx|{
+ let result=rx.recv().await.unwrap_or_else(|_|Err(anyhow::anyhow!("Background operation stopped.")));
+ let _=this.update(cx,|r,cx|{
+ r.busy=false;r.status.clear();
+ match result{
+ Ok(Work::Open(mut b))=>{
+ if r.s.mode==3 && !b.save_path.exists(){
+ b.journal.at=abstract_start(&b.ps).unwrap_or(0);b.journal.start=b.journal.at;
+ }
+ r.s.recent.retain(|p|p!=&b.path);r.s.recent.insert(0,b.path.clone());r.s.recent.truncate(10);
+ let missing=b.ps.iter().filter(|p|p.blank).count();
+ if missing>0 && !b.current().blank {r.status=format!("{missing} page(s) without text. Use More → Source for OCR.")}
+ r.zoom=800;r.word=0;r.visible=false;r.recall_draft.clear();
+ r.book=Some(b);r.panel=Panel::Read;r.preview=None;r.return_at=None;r.edit.clear();r.pending=None;
+ }
+ Ok(Work::Preview(path,w,h))=>{r.preview=Some((path,w,h));r.panel=Panel::Source;}
+ Ok(Work::Ocr(rows))=>{
+ let len=rows.len();
+ if let Some(b)=&mut r.book{let page=b.current().page;for(n,t)in rows{b.update_ocr(n,Some(t));}b.journal.at=b.page_start(page);}
+ r.return_at=None;r.panel=Panel::Read;r.status=format!("OCR added to {len} page(s). Check names, numbers and equations against Source.");
+ }
+ Ok(Work::Export)=>{r.panel=Panel::Read;r.status="HTML reading edition saved. Open it to read or print to PDF.".into();}
+ Err(e) if e.to_string()=="PASSWORD"=>{r.panel=Panel::Password;r.edit.clear();r.field=Default::default();r.status="Password required or incorrect.".into();}
+ Err(e)=>{r.status=shorten(&format!("{e:#}"),320);}
+ }
+ r.persist();cx.notify();
+ });
+ }).detach();
+    }
+    fn library(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        match papers(&dir) {
+            Ok(paths) => {
+                self.offset = 0;
+                self.papers = paths;
+                self.s.library = Some(dir);
+                self.change(Panel::Library, cx);
+            }
+            Err(e) => {
+                // A moved library must not hide its own Change folder control.
+                if self.s.library.as_ref() == Some(&dir) {
+                    self.papers.clear();
+                    self.offset = 0;
+                    self.change(Panel::Library, cx);
+                }
+                self.status = format!("Cannot read {}. Choose another folder. {e}", dir.display());
+            }
+        }
+    }
+    fn open(&mut self, path: PathBuf, pass: String, cx: &mut Context<Self>) {
+        self.tutor.reset();
+        self.pending = Some(path.clone());
+        self.stop();
+        self.task(cx, "Preparing your paper…", move || {
+            Ok(Work::Open(Book::open(path, pass)?))
+        })
+    }
+    fn page_job(&mut self, ocr: Option<bool>, cx: &mut Context<Self>) {
+        let Some(b) = &self.book else { return };
+        let (bytes, pass, dir, page) = (
+            b.data.clone(),
+            b.password.clone(),
+            b.temp.path().to_owned(),
+            b.current().page,
+        );
+        let pages = if ocr == Some(true) {
+            b.ps.iter()
+                .filter(|p| p.blank)
+                .map(|p| p.page)
+                .collect::<Vec<_>>()
+        } else {
+            vec![page]
+        };
+        self.task(
+            cx,
+            if ocr.is_none() {
+                "Rendering source…"
+            } else {
+                "Recognizing pages locally…"
+            },
+            move || {
+                let mut rows = vec![];
+                let mut err = None;
+                for n in pages {
+                    let dest = dir.join(format!("page-{n}.png"));
+                    let (w, h) = pdf::raster(&bytes, &pass, n, &dest)?;
+                    if ocr.is_none() {
+                        return Ok(Work::Preview(dest, w, h));
+                    }
+                    match system::ocr(&dest) {
+                        Ok(t) => rows.push((n, t)),
+                        Err(e) => err = Some(e),
+                    }
+                }
+                if rows.is_empty() {
+                    return Err(err.unwrap_or_else(|| anyhow::anyhow!("No pages without text.")));
+                }
+                Ok(Work::Ocr(rows))
+            },
+        );
+    }
+    fn change(&mut self, p: Panel, cx: &mut Context<Self>) {
+        self.section = None;
+        self.recall_draft.clear();
+        self.field = Default::default();
+        self.tutor.reset();
+        self.stop();
+        self.visible = false;
+        self.word = 0;
+        self.edit.clear();
+        if p == Panel::Source {
+            self.page_job(None, cx);
+            return;
+        }
+        self.panel = p;
+        if p == Panel::Map {
+            self.offset = self
+                .book
+                .as_ref()
+                .map_or(0, |b| b.current().page.saturating_sub(2));
+        }
+        if p == Panel::Note {
+            if let Some(b) = &self.book {
+                self.edit = b
+                    .journal
+                    .notes
+                    .get(&b.journal.at)
+                    .cloned()
+                    .unwrap_or_default()
+            }
+        }
+    }
+    fn position(&mut self, n: usize, remember: bool) {
+        self.recall_draft.clear();
+        self.edit.clear();
+        self.tutor.reset();
+        self.stop();
+        self.word = 0;
+        self.visible = false;
+        if let Some(b) = &mut self.book {
+            if remember {
+                self.return_at = Some((b.journal.at, b.journal.start))
+            }
+            let start = b.journal.start;
+            b.journal.at = n.min(b.ps.len() - 1);
+            b.journal.start = if remember {
+                b.journal.at
+            } else {
+                start.min(b.journal.at)
+            };
+            if let Some((indices, _)) = recall_group(&b.ps, &b.journal, self.s.interval) {
+                b.journal.start = indices[0];
+            }
+            self.panel = Panel::Read;
+        }
+    }
+    fn clock(&mut self, cx: &mut Context<Self>) {
+        let id = self.tick;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(delay) =
+                    this.update(cx, |v, _| if v.running { 60_000 / v.s.wpm } else { 200 })
+                else {
+                    break;
+                };
+                Timer::after(Duration::from_millis(delay)).await;
+                let ok = this.update(cx, |v, cx| {
+                    if v.tick != id {
+                        return false;
+                    }
+                    if v.running {
+                        let count = v
+                            .book
+                            .as_ref()
+                            .map(|b| b.current().text.split_whitespace().count())
+                            .unwrap_or(0);
+                        if v.word + 1 >= count {
+                            v.running = false
+                        } else {
+                            v.word += 1
+                        }
+                        cx.notify();
+                        return v.running;
+                    }
+                    if let Some(child) = &mut v.speech {
+                        match child.try_wait() {
+                            Ok(None) => return true,
+                            Ok(Some(s)) if s.success() => {}
+                            _ => {
+                                v.status =
+                                    "Speech unavailable. Check installed Windows voices.".into()
+                            }
+                        }
+                        v.speech = None;
+                        cx.notify();
+                    }
+                    false
+                });
+                if !matches!(ok, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+    fn action(&mut self, a: Action, cx: &mut Context<Self>) {
+        use Action::*;
+        if self.busy {
+            return;
+        }
+        self.status.clear();
+        // Never use the missing-text placeholder as a passage for a model or speech.
+        let a = if self.book.as_ref().is_some_and(|b| b.current().blank)
+            && matches!(
+                &a,
+                Tutor(crate::tutor::Command::Open | crate::tutor::Command::Check)
+                    | Show(Panel::Help | Panel::Pace | Panel::Split | Panel::Challenge)
+                    | Speak
+            ) {
+            Show(Panel::Source)
+        } else {
+            a
+        };
+        match a {
+            Tutor(cmd) => {
+                if matches!(
+                    &cmd,
+                    tutor::Command::Open | tutor::Command::Check | tutor::Command::Diagram
+                ) && matches!(
+                    self.panel,
+                    Panel::Read | Panel::More | Panel::Help | Panel::Recall | Panel::Split
+                ) {
+                    self.tutor_origin = self.panel;
+                    if self.panel == Panel::Recall {
+                        // Keep the private draft out of all tutor inputs.
+                        self.recall_draft = std::mem::take(&mut self.edit);
+                    }
+                }
+                let old_editor = (self.panel, self.tutor.field);
+                self.tutor_action(cmd, cx);
+                if old_editor != (self.panel, self.tutor.field) {
+                    self.field = Default::default();
+                }
+            }
+            ResumeOrigin => {
+                // Entering the tutor leaves the underlying phrase and reveal state intact.
+                self.tutor.reset();
+                self.edit.clear();
+                self.panel = self.tutor_origin;
+                self.field = Default::default();
+                if self.panel == Panel::Recall {
+                    self.edit = std::mem::take(&mut self.recall_draft);
+                }
+            }
+            Browse(offset) => self.offset = offset,
+            Library => {
+                if let Some(dir) = self.s.library.clone() {
+                    self.library(dir, cx)
+                } else if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    self.library(dir, cx)
+                }
+            }
+            Folder => {
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    self.library(dir, cx)
+                }
+            }
+            Open => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("PDF document", &["pdf"])
+                    .pick_file()
+                {
+                    self.open(path, String::new(), cx)
+                }
+            }
+            File(path) => self.open(path, String::new(), cx),
+            Show(p) => self.change(p, cx),
+            Section(key) => {
+                self.section = (self.section != Some(key)).then_some(key);
+            }
+            Forget => self.s.recent.clear(),
+            Reset => reset_appearance(&mut self.s),
+            Set(name, v) => match name {
+                "font" => self.s.font = v as usize,
+                "theme" => self.s.theme = v as usize,
+                "mode" => self.s.mode = v as usize,
+                "size" => self.s.size = (self.s.size + v).clamp(16, 44),
+                "line" => self.s.space = (self.s.space + v).clamp(14, 24),
+                "width" => self.s.width = (self.s.width + v).clamp(460, 1050),
+                "goal" => self.s.goal = v as usize,
+                "interval" => {
+                    self.s.interval = v as usize;
+                    if let Some(b) = &mut self.book {
+                        b.journal.start = b.journal.at;
+                    }
+                }
+                "speed" => self.s.speed = (self.s.speed + v).clamp(-8, 8),
+                "wpm" => self.s.wpm = (self.s.wpm as i32 + v).clamp(50, 500) as u64,
+                _ => {}
+            },
+            TogglePrev => self.s.prev = !self.s.prev,
+            Go if self.panel == Panel::Password => {
+                if let Some(p) = self.pending.clone() {
+                    let pass = std::mem::take(&mut self.edit);
+                    self.open(p, pass, cx)
+                }
+            }
+            _ if self.book.is_none() => return,
+            Restart if self.panel == Panel::Recall && self.s.interval == 0 => {
+                self.change(Panel::Read, cx)
+            }
+            Restart => {
+                let b = self.book.as_ref().unwrap();
+                let start = recall_group(&b.ps, &b.journal, self.s.interval)
+                    .map(|(indices, _)| indices[0])
+                    .unwrap_or_else(|| b.journal.block_start(self.s.interval));
+                self.position(start, false)
+            }
+            Continue => {
+                let b = self.book.as_ref().unwrap();
+                if let Some(n) = view::focus_neighbor(&b.ps, &b.journal, 1) {
+                    self.position(n, false)
+                } else {
+                    self.change(Panel::Read, cx);
+                    self.status = "End of paper".into()
+                }
+            }
+            Next(delta) => {
+                let b = self.book.as_ref().unwrap();
+                let i = b.journal.at;
+                let next = if self.s.mode == 3 && matches!(self.panel, Panel::Read | Panel::Recall)
+                {
+                    view::focus_neighbor(&b.ps, &b.journal, delta)
+                } else {
+                    i.checked_add_signed(delta as isize)
+                        .filter(|&n| n < b.ps.len())
+                };
+                if delta > 0
+                    && self.panel == Panel::Split
+                    && self.word + 1 < phrases(&b.current().text).len()
+                {
+                    self.word += 1
+                } else if delta < 0 && self.panel == Panel::Split && self.word > 0 {
+                    self.word -= 1
+                } else if self.panel == Panel::Split {
+                    self.change(Panel::Read, cx)
+                } else if self.panel == Panel::Recall && delta > 0 {
+                    self.action(Continue, cx);
+                    return;
+                } else if self.s.mode == 3
+                    && !b.current().blank
+                    && delta > 0
+                    && self.panel == Panel::Read
+                    && let Some((indices, total)) = recall_group(&b.ps, &b.journal, self.s.interval)
+                    && indices.len() == total
+                {
+                    self.book.as_mut().unwrap().journal.start = indices[0];
+                    self.change(Panel::Recall, cx)
+                } else if self.panel == Panel::Read && delta > 0 && next.is_none() {
+                    self.status = "End of paper".into();
+                } else {
+                    let reset_group = b.current().blank && delta > 0;
+                    self.position(next.unwrap_or(i), false);
+                    if reset_group && let Some(b) = &mut self.book {
+                        b.journal.start = b.journal.at;
+                    }
+                }
+            }
+            Jump(i) => self.position(i, true),
+            Return => {
+                if let Some((i, start)) = self.return_at.take() {
+                    self.position(i, false);
+                    if let Some(b) = &mut self.book {
+                        b.journal.start = start
+                    }
+                }
+            }
+            Page(delta) => {
+                let b = self.book.as_ref().unwrap();
+                let n = b
+                    .current()
+                    .page
+                    .saturating_add_signed(delta as isize)
+                    .min(b.raw.len() - 1);
+                if n == b.current().page {
+                    return;
+                }
+                let dest = b.page_start(n);
+                let src = self.panel == Panel::Source;
+                self.position(dest, false);
+                if src {
+                    self.page_job(None, cx)
+                }
+            }
+            Bookmark => {
+                let j = &mut self.book.as_mut().unwrap().journal;
+                let i = j.at;
+                if !j.marks.remove(&i) {
+                    j.marks.insert(i);
+                }
+            }
+            Pin => {
+                let j = &mut self.book.as_mut().unwrap().journal;
+                j.pin = if j.pin.is_some() { None } else { Some(j.at) }
+            }
+            Go => {
+                let b = self.book.as_mut().unwrap();
+                if self.panel == Panel::Note {
+                    let i = b.journal.at;
+                    if self.edit.trim().is_empty() {
+                        self.status = if b.journal.notes.remove(&i).is_some() {
+                            "Note removed."
+                        } else {
+                            "No note added."
+                        }
+                        .into();
+                    } else {
+                        b.journal.notes.insert(i, std::mem::take(&mut self.edit));
+                        self.status = "Note saved.".into();
+                    }
+                    self.panel = Panel::Read;
+                } else if self.panel == Panel::Find {
+                    let q = self.edit.trim().to_lowercase();
+                    let loc = if q.is_empty() {
+                        None
+                    } else if let Some(num) = q.strip_prefix('#') {
+                        num.parse::<usize>()
+                            .ok()
+                            .filter(|n| *n > 0 && *n <= b.raw.len())
+                            .map(|n| b.page_start(n - 1))
+                    } else {
+                        b.ps.iter().position(|p| p.text.to_lowercase().contains(&q))
+                    };
+                    if let Some(i) = loc {
+                        self.position(i, true)
+                    } else if q.is_empty() {
+                        self.status = "Enter words or a page number such as #3.".into()
+                    } else {
+                        self.status = "No match.".into()
+                    }
+                }
+            }
+            Zoom(delta) => self.zoom = (self.zoom + delta).clamp(400, 1800),
+            Ocr(all) => self.page_job(Some(all), cx),
+            UndoOcr => {
+                let b = self.book.as_mut().unwrap();
+                let n = b.current().page;
+                b.update_ocr(n, None);
+                self.panel = Panel::Read;
+                self.return_at = None
+            }
+            Speak => {
+                let playing = self.speech.is_some();
+                self.stop();
+                if !playing {
+                    let b = self.book.as_ref().unwrap();
+                    let text = if self.s.mode == 3 {
+                        b.current().text.clone()
+                    } else {
+                        b.ps[b.journal.at..]
+                            .iter()
+                            .take_while(|p| p.page == b.current().page)
+                            .map(|p| p.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    };
+                    match system::speak(text, self.s.speed) {
+                        Ok(child) => {
+                            self.speech = Some(child);
+                            self.clock(cx)
+                        }
+                        Err(e) => self.status = e.to_string(),
+                    }
+                }
+            }
+            Play => {
+                let was = self.running;
+                self.stop();
+                if !was {
+                    if self.word + 1
+                        >= self
+                            .book
+                            .as_ref()
+                            .unwrap()
+                            .current()
+                            .text
+                            .split_whitespace()
+                            .count()
+                    {
+                        self.word = 0
+                    }
+                    self.running = true;
+                    self.clock(cx)
+                }
+            }
+            Answer(right) => {
+                if right {
+                    let j = &mut self.book.as_mut().unwrap().journal;
+                    self.status = if j.found.insert(j.at) {
+                        format!("Found!  {} clues collected.", j.found.len())
+                    } else {
+                        "Already collected.".into()
+                    };
+                    self.visible = true;
+                } else {
+                    self.status = "Try the other word or reveal the source sentence.".into()
+                }
+            }
+            Reveal if matches!(self.panel, Panel::More | Panel::Settings) => {
+                self.visible = !self.visible
+            }
+            Reveal => self.visible = true,
+            Export => {
+                let b = self.book.as_ref().unwrap();
+                if let Some(dest) = rfd::FileDialog::new()
+                    .add_filter("Reading edition", &["html"])
+                    .set_file_name("Reading-edition.html")
+                    .save_file()
+                {
+                    if dest
+                        .extension()
+                        .and_then(|x| x.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("html"))
+                        && dest != b.path
+                    {
+                        let (name, ps, s, bytes, j) = (
+                            b.title.clone(),
+                            b.ps.clone(),
+                            self.s.clone(),
+                            b.data.clone(),
+                            b.journal.clone(),
+                        );
+                        self.task(cx, "Saving edition…", move || {
+                            export::export(&dest, &name, &ps, &s, &bytes, &j)?;
+                            Ok(Work::Export)
+                        })
+                    } else {
+                        self.status = "Choose a new file ending in .html.".into()
+                    }
+                }
+            }
+        }
+        self.persist();
+        cx.notify()
+    }
+    fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        if self.lightbox_key(&e.keystroke.key, cx) {
+            return;
+        }
+        if self.busy {
+            return;
+        }
+        let k = &e.keystroke;
+        let editing = matches!(
+            self.panel,
+            Panel::Find | Panel::Note | Panel::Password | Panel::Library | Panel::Models
+        ) || self.tutor.field.is_some()
+            || (self.panel == Panel::Recall && !self.visible);
+        if e.is_held && !editing && self.s.mode == 3 {
+            return;
+        }
+        let a = match k.key.as_str() {
+            "escape" if self.tutor.cancel.is_some() => Action::Tutor(tutor::Command::Cancel),
+            "escape"
+                if matches!(self.panel, Panel::Providers | Panel::Models)
+                    || self.tutor.field.is_some() =>
+            {
+                Action::Tutor(tutor::Command::Back)
+            }
+            "escape" if self.panel == Panel::Explain => self.explanation_back().1,
+            "escape"
+                if matches!(self.panel, Panel::Settings | Panel::More)
+                    && self.section.is_some() =>
+            {
+                Action::Section(self.section.unwrap())
+            }
+            "escape" => Action::Show(Panel::Read),
+            "enter" if self.panel == Panel::Recall => Action::Reveal,
+            "enter" if self.tutor.field.is_some() || self.panel == Panel::Models => {
+                Action::Tutor(tutor::Command::Save)
+            }
+            "e" if matches!(self.panel, Panel::Read | Panel::Split | Panel::More) => Action::Tutor(
+                if self.panel != Panel::Split
+                    && self.book.as_ref().is_some_and(|b| b.diagram().is_some())
+                {
+                    tutor::Command::Diagram
+                } else {
+                    tutor::Command::Open
+                },
+            ),
+            "m" if self.panel == Panel::Read => Action::Show(Panel::More),
+            "q" if !editing
+                && matches!(
+                    self.panel,
+                    Panel::Read | Panel::Recall | Panel::Help | Panel::More
+                ) =>
+            {
+                Action::Tutor(tutor::Command::Check)
+            }
+            "right" | "enter"
+                if self.panel == Panel::Explain
+                    && !editing
+                    && !self.tutor.options
+                    && self.s.explainer.task == 0
+                    && !self.tutor.answer.is_empty() =>
+            {
+                Action::Tutor(tutor::Command::More)
+            }
+            "left" if self.panel == Panel::Explain && !editing => {
+                if self.s.explainer.task == 0 && self.tutor.shown > 0 && !self.tutor.options {
+                    Action::Tutor(tutor::Command::Less)
+                } else {
+                    self.explanation_back().1
+                }
+            }
+            "enter" if self.panel == Panel::Library => {
+                let q = self.edit.to_lowercase();
+                let Some(path) = self
+                    .papers
+                    .iter()
+                    .filter(|p| {
+                        p.file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_lowercase()
+                            .contains(&q)
+                    })
+                    .nth(self.offset)
+                else {
+                    return;
+                };
+                Action::File(path.clone())
+            }
+            "enter" if editing => Action::Go,
+            _ if editing => {
+                self.field_key(e, cx);
+                return;
+            }
+            "1" | "2" | "3"
+                if self.panel == Panel::Explain
+                    && !self.tutor.options
+                    && self.s.explainer.task == 5
+                    && explain::sections(&self.tutor.answer, 5).len() == 5 =>
+            {
+                Action::Tutor(tutor::Command::Pick((k.key.as_bytes()[0] - b'0') as usize))
+            }
+            _ if matches!(
+                self.panel,
+                Panel::Explain | Panel::Providers | Panel::Models
+            ) =>
+            {
+                return;
+            }
+            "o" if k.modifiers.control => Action::Open,
+            _ if self.book.is_none() => return,
+            _ if !reading_shortcut(self.panel, &k.key) => return,
+            "f" if k.modifiers.control => Action::Show(Panel::Find),
+            "d" if matches!(self.panel, Panel::Read | Panel::More) => Action::Show(Panel::Split),
+            "r" if matches!(self.panel, Panel::Read | Panel::Recall | Panel::More) => {
+                Action::Restart
+            }
+            "enter"
+                if self.panel == Panel::Read
+                    && self.book.as_ref().is_some_and(|b| b.current().blank) =>
+            {
+                Action::Show(Panel::Source)
+            }
+            "left" if self.panel == Panel::Source => Action::Page(-1),
+            "right" if self.panel == Panel::Source => Action::Page(1),
+            "left" => Action::Next(-1),
+            "right" => Action::Next(1),
+            "pageup" => Action::Page(-1),
+            "pagedown" => Action::Page(1),
+            "space" if self.panel == Panel::Pace => Action::Play,
+            "space" => Action::Speak,
+            "b" => Action::Bookmark,
+            "h" => Action::Show(Panel::Help),
+            "n" => Action::Show(Panel::Note),
+            _ => return,
+        };
+        self.action(a, cx)
+    }
+    fn explanation_back(&self) -> (String, Action) {
+        use tutor::Command;
+        if self.tutor.options {
+            if let Some(section) = self.tutor.section {
+                return (
+                    "Back to options".into(),
+                    Action::Tutor(Command::Section(section)),
+                );
+            }
+            return ("Close options".into(), Action::Tutor(Command::Options));
+        }
+        if let Some(label) = self.tutor.previous_label() {
+            return (format!("Back to {label}"), Action::Tutor(Command::Previous));
+        }
+        let label = match self.tutor_origin {
+            Panel::Split => format!("Back to part {}", self.word + 1),
+            Panel::More => "Back to More".into(),
+            Panel::Recall => "Back to recall".into(),
+            Panel::Help => "Back to recap".into(),
+            _ => return ("Back to reading".into(), Action::Show(Panel::Read)),
+        };
+        (label, Action::ResumeOrigin)
+    }
+}
+fn reading_shortcut(panel: Panel, key: &str) -> bool {
+    match panel {
+        Panel::Read => true,
+        Panel::More => matches!(key, "f" | "d" | "r" | "b" | "h" | "n" | "space"),
+        Panel::Source => matches!(key, "left" | "right" | "pageup" | "pagedown"),
+        Panel::Split => matches!(key, "left" | "right" | "f"),
+        Panel::Recall => matches!(key, "left" | "right" | "r"),
+        Panel::Pace | Panel::Challenge => matches!(key, "left" | "right" | "space"),
+        _ => false,
+    }
+}
+
+#[test]
+fn secondary_panels_do_not_move_or_edit_the_underlying_passage() {
+    for panel in [
+        Panel::Settings,
+        Panel::Export,
+        Panel::Notes,
+        Panel::Recent,
+        Panel::Map,
+    ] {
+        for key in ["left", "right", "pageup", "pagedown", "b", "h", "n"] {
+            assert!(!reading_shortcut(panel, key));
+        }
+    }
+    assert!(!reading_shortcut(Panel::More, "right"));
+    assert!(reading_shortcut(Panel::More, "n"));
+    assert!(reading_shortcut(Panel::Source, "pageup"));
+    assert!(reading_shortcut(Panel::Read, "b"));
+}
+
+fn reset_appearance(s: &mut Settings) {
+    let defaults = Settings::default();
+    s.font = defaults.font;
+    s.theme = defaults.theme;
+    s.size = defaults.size;
+    s.space = defaults.space;
+    s.width = defaults.width;
+}
+
+#[test]
+fn appearance_reset_preserves_reading_preferences() {
+    let mut s = Settings {
+        mode: 1,
+        interval: 5,
+        wpm: 200,
+        speed: 2,
+        prev: false,
+        goal: 8,
+        theme: 4,
+        font: 2,
+        size: 36,
+        space: 20,
+        width: 500,
+        ..Default::default()
+    };
+    reset_appearance(&mut s);
+    let d = Settings::default();
+    assert_eq!(
+        (s.font, s.theme, s.size, s.space, s.width),
+        (d.font, d.theme, d.size, d.space, d.width)
+    );
+    assert_eq!(
+        (s.mode, s.interval, s.wpm, s.speed, s.prev, s.goal),
+        (1, 5, 200, 2, false, 8)
+    );
+}
+
+fn main() {
+    Application::new()
+        .with_assets(icons::Lucide)
+        .run(|cx: &mut App| {
+            let _ = cx.text_system().add_fonts(vec![
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/google-sans.ttf").as_slice()),
+                std::borrow::Cow::Borrowed(
+                    include_bytes!("../assets/google-sans-mono.ttf").as_slice(),
+                ),
+            ]);
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit()
+                }
+            })
+            .detach();
+            let bounds = Bounds::centered(None, size(px(1100.), px(790.)), cx);
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(760.), px(560.))),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    cx.new(|cx| {
+                        window.set_window_title("FolioQuest");
+                        let f = cx.focus_handle();
+                        f.focus(window);
+                        let mut reader = Reader::new(f);
+                        if let Some(path) = std::env::args_os().nth(1) {
+                            let path = PathBuf::from(path);
+                            if path.is_dir() {
+                                reader.library(path, cx);
+                                reader.persist()
+                            } else {
+                                reader.open(path, String::new(), cx)
+                            }
+                        }
+                        reader
+                    })
+                },
+            )
+            .expect("GPUI could not create the window");
+            cx.activate(true)
+        });
+}

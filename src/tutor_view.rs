@@ -1,0 +1,720 @@
+use super::*;
+use crate::{explain::*, tutor::Command::*};
+
+const TASK_CHOICES: [(&str, &str); TASKS.len()] = [
+    ("Step by step", "Build from one idea to the next."),
+    ("Plain language", "Restate the idea in simple words."),
+    ("Define terms", "Explain unfamiliar words in context."),
+    ("Game example", "See the idea in a game."),
+    (
+        "Connect to FlowGate",
+        "Compare the evidence with your research.",
+    ),
+    ("Quick check", "Choose an answer and explain why."),
+];
+
+fn excerpt(s: &str, limit: usize) -> String {
+    let Some((end, next)) = s.char_indices().nth(limit) else {
+        return s.to_owned();
+    };
+    let head = &s[..end];
+    let words = if next.is_whitespace() {
+        head
+    } else {
+        head.rsplit_once(char::is_whitespace)
+            .map_or(head, |(left, _)| left)
+    };
+    format!("{}…", words.trim_end())
+}
+
+fn readable_citations(raw: &str) -> String {
+    fn normalize(raw: &str, open: &str, close: char) -> String {
+        let mut out = String::with_capacity(raw.len());
+        let mut rest = raw;
+        while let Some((before, after)) = rest.split_once(open) {
+            out.push_str(before);
+            if let Some((number, tail)) = after.split_once(close) {
+                let page = number.trim();
+                if !page.is_empty() && page.bytes().all(|c| c.is_ascii_digit()) {
+                    out.push_str(&format!("(page {page})"));
+                    rest = tail;
+                    continue;
+                }
+            }
+            out.push_str(open);
+            rest = after;
+        }
+        out.push_str(rest);
+        out
+    }
+    normalize(&normalize(raw, "[p.", ']'), "(p.", ')')
+}
+#[test]
+fn readable_page_labels() {
+    assert_eq!(
+        readable_citations("Move [p. 1] then [p.23]."),
+        "Move (page 1) then (page 23)."
+    );
+    assert_eq!(readable_citations("Δx [p.x]"), "Δx [p.x]");
+    assert_eq!(
+        readable_citations("(p. 1) and (p.2)"),
+        "(page 1) and (page 2)"
+    );
+}
+
+impl Reader {
+    pub(super) fn tutor_view(&self, cx: &Context<Self>, width: gpui::Pixels) -> Div {
+        let (_, _, _, ink, muted, accent, soft) = PALETTES[self.s.theme];
+        let t = &self.tutor;
+        let c = &self.s.explainer;
+        let book = self.book.as_ref().unwrap();
+        let diagram = book.diagram().filter(|_| t.diagram);
+        let page = diagram.map_or(book.current().page, |figure| figure.page) + 1;
+        let original = diagram.map_or(book.current().text.as_str(), |figure| {
+            figure.caption.as_str()
+        });
+        let answer = readable_citations(&t.answer);
+        let btn = |label: &str, cmd, active| self.btn(cx, label, Cmd::Tutor(cmd), active);
+        let heading = |label: &str| text(label, 27., ink);
+        let input = || self.edit_field(cx);
+        let provider = if c.imported.is_empty() {
+            PROVIDERS[c.provider]
+        } else {
+            c.imported.as_str()
+        };
+        let back_label = if t.options {
+            "Back to options"
+        } else {
+            "Back to explanation"
+        };
+        // Keep the selected phrase in view without rebuilding the entire paper context.
+        let anchor_line = || {
+            let label = if c.task == 5 && !answer.is_empty() && t.shown == 0 && !t.original {
+                format!("Page {page}   ·   Quick check")
+            } else {
+                let fragment = t.fragment.and_then(|n| phrases(original).get(n).cloned());
+                let quote = readable_citations(fragment.as_deref().unwrap_or(original));
+                format!("Page {page}   ·   “{}”", excerpt(&quote, 62))
+            };
+            text(label, 15., muted).min_w(px(0.)).flex_1().truncate()
+        };
+        let mut b = col().w(width);
+        if !t.error.is_empty() {
+            b = b.child(text(&t.error, 16., ink).bg(rgb(soft)).p_3())
+        }
+        if t.cancel.is_some() {
+            return b
+                .child(row().child(anchor_line()))
+                .child(heading(if self.panel == Panel::Models {
+                    "Loading models"
+                } else {
+                    "Waiting for an answer"
+                }))
+                .child(text(provider, 15., muted))
+                .child(row().child(btn("Cancel", Cancel, false)));
+        }
+        if let Some(field) = t.field {
+            if field == "reason" {
+                let parts = sections(&answer, 5);
+                if let Some(chosen) = t.choice.and_then(|i| parts.get(i)) {
+                    return b
+                        .child(heading("Why did you choose this?"))
+                        .child(text(parts[0], 17., muted))
+                        .child(text(*chosen, 19., ink))
+                        .child(text(
+                            "Say it aloud or type it here. This stays in this window.",
+                            15.,
+                            muted,
+                        ))
+                        .child(input())
+                        .child(
+                            row()
+                                .child(btn("Compare reasoning   Enter", Save, true))
+                                .child(btn("Change choice", Back, false)),
+                        );
+                }
+            }
+            return b
+                .child(row().child(anchor_line()))
+                .child(heading(match field {
+                    "port" => "Local server port",
+                    "research" => "Research question",
+                    _ => "Your question",
+                }))
+                .child(text(
+                    match field {
+                        "port" => "Enter the port shown by your local server.",
+                        "research" => "What should FlowGate compare with this paper?",
+                        _ => "Save your question, then choose Ask to send it.",
+                    },
+                    15.,
+                    muted,
+                ))
+                .child(input())
+                .child(
+                    row()
+                        .child(btn("Save", Save, true))
+                        .child(btn("Cancel", Back, false)),
+                );
+        }
+        if self.panel == Panel::Providers {
+            b = b
+                .child(row().child(anchor_line()))
+                .child(
+                    row()
+                        .justify_between()
+                        .child(heading("Choose a provider"))
+                        .child(btn(back_label, Back, false)),
+                )
+                .child(text(
+                    format!("Current provider   ·   {provider}"),
+                    15.,
+                    muted,
+                ));
+            let mut choices = row();
+            for (i, name) in PROVIDERS.iter().enumerate() {
+                choices = choices.child(btn(
+                    name,
+                    Select(i),
+                    c.imported.is_empty() && i == c.provider,
+                ))
+            }
+            b = b.child(choices);
+            if !t.routes.is_empty() {
+                b = b.child(text("Other configured providers", 17., accent));
+            }
+            for (i, r) in t.routes.iter().enumerate() {
+                b = b.child(
+                    row()
+                        .child(btn(&r.id, Select(i + PROVIDERS.len()), r.id == c.imported))
+                        .child(text(
+                            format!(
+                                "{} {}   {}",
+                                r.models.len(),
+                                if r.models.len() == 1 {
+                                    "model"
+                                } else {
+                                    "models"
+                                },
+                                r.base
+                            ),
+                            13.,
+                            muted,
+                        )),
+                )
+            }
+            return b;
+        }
+        let local = c.imported.is_empty() && !c.cloud();
+        if self.panel == Panel::Models {
+            let empty = t.models.is_empty();
+            let mut bar = row().child(btn(
+                if empty {
+                    "Load models"
+                } else {
+                    "Refresh models"
+                },
+                Refresh,
+                empty,
+            ));
+            if !t.options {
+                bar = bar.child(btn("Change provider", Providers, false));
+            }
+            if local {
+                bar = bar.child(btn("Change port", Edit("port"), false))
+            }
+            b = b
+                .child(row().child(anchor_line()))
+                .child(
+                    row()
+                        .justify_between()
+                        .child(heading("Choose a model"))
+                        .child(btn(back_label, Back, false)),
+                )
+                .child(text(
+                    if c.model().is_empty() {
+                        provider.to_owned()
+                    } else {
+                        format!("{provider}   ·   Current model   ·   {}", c.model())
+                    },
+                    15.,
+                    muted,
+                ))
+                .child(bar)
+                .child(text(
+                    if empty {
+                        "Load the list or enter a model ID."
+                    } else {
+                        "Search models or enter a model ID."
+                    },
+                    15.,
+                    muted,
+                ))
+                .child(input());
+            let query = self.edit.trim();
+            let q = query.to_lowercase();
+            let matches = t.models.iter().filter(|m| m.to_lowercase().contains(&q));
+            if !query.is_empty() && !t.models.iter().any(|m| m.eq_ignore_ascii_case(query)) {
+                let has_match = matches.clone().next().is_some();
+                if !has_match {
+                    b = b.child(text(
+                        "No matching models. Check the ID before using it.",
+                        15.,
+                        muted,
+                    ));
+                }
+                b = b.child(btn("Use this exact ID", Model(query.into()), !has_match))
+            }
+            for id in matches {
+                b = b.child(btn(id, Model(id.clone()), id == c.model()))
+            }
+            return b;
+        }
+        let source = Input::for_book(book, c, t);
+        if t.diagram && !t.options {
+            b = b.child(self.diagram_view(cx, width, true));
+        }
+        let exact = source
+            .target
+            .strip_prefix(&format!("[p. {page}] "))
+            .unwrap_or(&source.target);
+        let quote = readable_citations(exact);
+        let show_quiz = c.task == 5 && !answer.is_empty() && !t.options;
+        // A quiz should not give away the answer before the reader picks a choice.
+        let hide_quote = show_quiz && t.shown == 0 && !t.original;
+        let source_label = if t.fragment.is_some() {
+            format!("Selected part from page {page}")
+        } else {
+            format!("From page {page}")
+        };
+        let mut anchor = row()
+            .justify_between()
+            .child(text(source_label, 15., accent).font_weight(gpui::FontWeight::SEMIBOLD));
+        if !t.options && (show_quiz || quote.chars().count() > 105 || t.fragment.is_some()) {
+            anchor = anchor.child(btn(
+                if t.original {
+                    "Collapse original"
+                } else {
+                    "Show original"
+                },
+                Original,
+                false,
+            ));
+        }
+        b = b.child(if t.options {
+            row().child(anchor_line())
+        } else {
+            anchor
+        });
+        if !hide_quote && !t.options {
+            let snippet = if t.original {
+                readable_citations(original)
+            } else {
+                excerpt(&quote, 105)
+            };
+            b = b.child(
+                text(format!("“{snippet}”"), 16., muted)
+                    .font_family(FONTS[self.s.font])
+                    .pl_3()
+                    .border_l_2()
+                    .border_color(rgb(accent)),
+            );
+        }
+        let selected = if c.model().is_empty() {
+            "No model selected"
+        } else {
+            c.model()
+        };
+        let destination = format!("{provider}   ·   {selected}   ·   {}", c.base());
+        let scope = [
+            "This passage",
+            "This passage and the previous three",
+            "Everything so far",
+            "Whole paper",
+        ][c.scope];
+        let disclosure = format!(
+            "{scope}   ·   {provider}   ·   {}",
+            if local {
+                "Local"
+            } else {
+                "May process remotely"
+            }
+        );
+        let summary = format!(
+            "{}   ·   {} characters",
+            SCOPES[c.scope],
+            source.context.chars().count() + source.target.chars().count()
+        );
+        if show_quiz {
+            let parts = sections(&answer, 5);
+            if parts.len() == 5 {
+                b = b
+                    .child(heading("Quick check"))
+                    .child(self.passage(parts[0], ink));
+                for i in 1..=3 {
+                    b = b.child(btn(
+                        &format!(
+                            "{i}    {}{}",
+                            parts[i],
+                            if t.choice == Some(i) {
+                                "    ·    Your choice"
+                            } else {
+                                ""
+                            }
+                        ),
+                        Pick(i),
+                        t.choice == Some(i),
+                    ))
+                }
+                if t.shown > 0 {
+                    if !t.reason.is_empty() {
+                        b = b.child(text(
+                            format!("Your reasoning   ·   {}", t.reason),
+                            16.,
+                            muted,
+                        ))
+                    }
+                    b = b
+                        .child(text("Why", 16., accent).font_weight(gpui::FontWeight::SEMIBOLD))
+                        .child(
+                            self.passage(parts[4], ink)
+                                .bg(rgb(soft))
+                                .rounded(px(18.))
+                                .p_4(),
+                        );
+                }
+                return b;
+            }
+            return b
+                .child(text(
+                    "The response did not contain three choices. Try another model or retry.",
+                    17.,
+                    ink,
+                ))
+                .child(text(&disclosure, 14., muted))
+                .child(
+                    row()
+                        .justify_between()
+                        .child(btn("Ask", Send, true))
+                        .child(btn("Options", Options, false)),
+                );
+        }
+        if !t.options {
+            if !answer.is_empty() {
+                let parts = sections(&answer, c.task);
+                if c.task == 0 && parts.len() > 1 {
+                    let i = t.shown.min(parts.len() - 1);
+                    let labels = if t.diagram {
+                        [
+                            "Main idea",
+                            "Key elements",
+                            "Reading the labels",
+                            "How they connect",
+                            "What the evidence supports",
+                            "Check your understanding",
+                        ]
+                    } else {
+                        STEPS
+                    };
+                    let name = labels.get(i).copied().unwrap_or("More detail");
+                    b = b.child(row().gap_3().child(heading(name)).child(super::metadata(
+                        format!("Step {} of {}", i + 1, parts.len()),
+                        14.,
+                        accent,
+                    )));
+                    if i > 0 {
+                        b = b.child(text(
+                            format!("Previously   ·   {}", excerpt(parts[i - 1], 100)),
+                            15.,
+                            muted,
+                        ));
+                    }
+                    b = b.child(self.passage(parts[i], ink).py_2());
+                    let mut actions = row();
+                    if i > 0 {
+                        actions = actions.child(btn("← Previous step", Less, false))
+                    }
+                    if i + 1 < parts.len() {
+                        actions = actions.child(btn("Next step   →", More, true))
+                    }
+                    return b.child(
+                        row()
+                            .justify_between()
+                            .child(actions)
+                            .child(btn("Options", Options, false)),
+                    );
+                } else {
+                    b = b.child(heading(if c.task == 0 {
+                        "Main idea"
+                    } else {
+                        TASK_CHOICES[c.task].0
+                    }));
+                    if c.task == 4 {
+                        b = b.child(text(&c.research, 17., accent))
+                    }
+                    b = b.child(self.passage(&answer.replace("|||", "\n\n"), ink));
+                }
+            } else {
+                if t.diagram {
+                    b = b.child(heading("Explain the figure"));
+                } else if c.task == 0
+                    && t.fragment.is_none()
+                    && let Some(g) = book.guide()
+                {
+                    b = b
+                        .child(heading("In plain language"))
+                        .child(self.passage(&g.gist, ink))
+                        .child(
+                            text(&g.map, 17., accent)
+                                .bg(rgb(soft))
+                                .rounded(px(18.))
+                                .p_4(),
+                        );
+                } else {
+                    b = b.child(heading(TASK_CHOICES[c.task].0))
+                }
+                if c.task == 4 {
+                    b = b.child(text(&c.research, 18., ink))
+                }
+                if !t.question.is_empty() {
+                    b = b.child(text(&t.question, 16., ink))
+                }
+                if c.model().is_empty() {
+                    b = b.child(text(
+                        format!("Choose a model for {provider} before asking."),
+                        15.,
+                        muted,
+                    ));
+                } else {
+                    b = b.child(text(&disclosure, 15., muted));
+                    if t.diagram {
+                        b=b.child(text("Text includes the caption and selected context. Adding the image also sends the whole preview, which may include an entire page.",15.,ink));
+                    } else if t.fragment.is_some() {
+                        b = b.child(text(
+                            "The selected part and the full passage are included.",
+                            14.,
+                            muted,
+                        ));
+                    }
+                }
+                if source.missing > 0 {
+                    b = b.child(text(
+                        format!(
+                            "{} pages have no text. Use OCR to include them.",
+                            source.missing
+                        ),
+                        15.,
+                        muted,
+                    ))
+                }
+            }
+            let mut actions = row();
+            if answer.is_empty() {
+                if c.model().is_empty() {
+                    actions = actions.child(btn("Choose model", Models, true));
+                } else if t.diagram {
+                    actions = actions.child(btn("Ask with text only", Send, true));
+                    if self.diagram_path().is_some() {
+                        actions = actions.child(btn("Ask with image", SendImage, false))
+                    }
+                } else {
+                    actions = actions.child(btn("Ask", Send, true));
+                }
+            }
+            return b.child(
+                row()
+                    .justify_between()
+                    .child(actions)
+                    .child(btn("Options", Options, false)),
+            );
+        }
+
+        let model = format!("{provider}   ·   {selected}");
+        let question = if t.question.is_empty() {
+            "Optional"
+        } else {
+            t.question.as_str()
+        };
+        b = b.child(heading("Options"));
+        let tint = TINT[self.s.theme];
+        let choice = |label: &str,
+                      description: &str,
+                      command: crate::tutor::Command,
+                      active: bool| {
+            let id = self.serial.get();
+            self.serial.set(id + 1);
+            let mut mark = div()
+                .size(px(20.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center();
+            if active {
+                mark = mark.child(super::icon("check", accent, 18.));
+            }
+            row()
+                .id(("control", id))
+                .cursor_pointer()
+                .flex_nowrap()
+                .w_full()
+                .px_2()
+                .py_2()
+                .rounded(px(10.))
+                .when(active, |s| s.bg(rgb(tint)))
+                .hover(move |s| s.bg(rgb(soft)))
+                .on_click(cx.listener(move |r, _, _, cx| r.action(Cmd::Tutor(command.clone()), cx)))
+                .child(mark)
+                .child(
+                    text(label, 15., ink)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .w(px(158.))
+                        .flex_shrink_0(),
+                )
+                .child(text(description, 14., muted).min_w(px(0.)).flex_1())
+        };
+        for (i, (name, value)) in [
+            ("What do you need?", TASK_CHOICES[c.task].0),
+            ("Context", scope),
+            ("Model", model.as_str()),
+            ("Question", question),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let expanded = t.section == Some(i);
+            let id = self.serial.get();
+            self.serial.set(id + 1);
+            let toggle = row()
+                .flex_nowrap()
+                .gap(px(12.))
+                .id(("control", id))
+                .cursor_pointer()
+                .w_full()
+                .px_4()
+                .py_3()
+                .rounded(px(14.))
+                .bg(rgb(if expanded { tint } else { soft }))
+                .hover(move |s| s.bg(rgb(tint)))
+                .on_click(cx.listener(move |r, _, _, cx| {
+                    r.action(
+                        Cmd::Tutor(if i == 3 { Edit("question") } else { Section(i) }),
+                        cx,
+                    )
+                }))
+                .child(
+                    text(name, 16., ink)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .flex_shrink_0(),
+                )
+                .child(
+                    text(if expanded { "" } else { value }, 15., muted)
+                        .min_w(px(0.))
+                        .flex_1()
+                        .truncate()
+                        .text_right(),
+                )
+                .child(
+                    div()
+                        .size(px(20.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(super::icon(
+                            if i == 3 {
+                                "chevron-right"
+                            } else if expanded {
+                                "chevron-up"
+                            } else {
+                                "chevron-down"
+                            },
+                            accent,
+                            20.,
+                        )),
+                );
+            b = b.child(toggle);
+            if !expanded {
+                continue;
+            }
+            let mut details = col().px_3().pb_2();
+            match i {
+                0 => {
+                    let mut tasks = col().gap_1();
+                    for (n, (label, description)) in TASK_CHOICES.into_iter().enumerate() {
+                        tasks = tasks.child(choice(label, description, Task(n), c.task == n))
+                    }
+                    details = details.child(tasks);
+                    if !t.diagram && book.diagram().is_some() {
+                        details =
+                            details.child(row().child(btn("Explain the figure", Diagram, false)))
+                    }
+                    if c.task == 4 {
+                        details =
+                            details
+                                .child(text(&c.research, 16., ink))
+                                .child(row().child(btn(
+                                    "Change research question",
+                                    Edit("research"),
+                                    false,
+                                )))
+                    }
+                }
+                1 => {
+                    let mut scopes = col().gap_1();
+                    for (n, (label, description)) in [
+                        ("This passage", "Use only the current idea."),
+                        ("Previous three", "Include the last three passages too."),
+                        ("Everything so far", "Include earlier passages."),
+                        ("Whole paper", "Include later sections too."),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        scopes = scopes.child(choice(label, description, Scope(n), c.scope == n))
+                    }
+                    details = details.child(scopes);
+                    if t.fragment.is_some() {
+                        details = details.child(row().child(btn("Use full passage", Full, false)))
+                    }
+                }
+                2 => {
+                    details = details
+                        .child(
+                            row()
+                                .flex_nowrap()
+                                .gap_3()
+                                .child(btn("Change provider", Providers, false))
+                                .child(text(provider, 15., ink).min_w(px(0.)).flex_1().truncate()),
+                        )
+                        .child(
+                            row()
+                                .flex_nowrap()
+                                .gap_3()
+                                .child(btn("Choose model", Models, false))
+                                .child(text(selected, 15., ink).min_w(px(0.)).flex_1().truncate()),
+                        )
+                        .child(row().child(btn(
+                            if t.details { "Hide details" } else { "Details" },
+                            Details,
+                            false,
+                        )));
+                    if t.details {
+                        details = details
+                            .child(text(&destination, 14., muted))
+                            .child(text(&summary, 14., muted));
+                        if c.cloud() {
+                            details = details.child(text(
+                                "Uses OPENAI_API_KEY from the environment.",
+                                14.,
+                                muted,
+                            ))
+                        }
+                    }
+                }
+                _ => continue,
+            }
+            b = b.child(details)
+        }
+        b
+    }
+}

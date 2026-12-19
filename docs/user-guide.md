@@ -1,0 +1,114 @@
+# FolioQuest user guide
+
+[Project overview](../README.md) · [Android](../Android/README.md) · [Phone library](../bridge/README.md)
+
+FolioQuest presents a research paper one passage at a time. The Windows reader uses Rust, GPUI and PDFium. The Android reader uses Android's built-in PDF renderer. Both can read local files offline.
+
+**Android 15 and newer**  Install the APK and choose **Open a PDF** to read a document from your phone. To browse the PC library, launch **Start Library.cmd** in the **Phone Library** folder on the PC, then pair using **PC library** on the phone. Reading positions are independent on each device. Open **More** for optional **Recall** or **Explain**. To use **Ask**, configure an OpenAI-compatible provider and model on the phone. The API key lasts for the session. See Android/README.md in the source tree or Phone Library/Android.md in the portable archive for setup.
+
+**Windows x64**  Extract the portable ZIP and open FolioQuest.exe. Keep pdfium.dll beside it. To build from source, follow the steps below.
+
+## Focus mode
+
+Choose Library and select a folder of PDFs. With a paper open, use **More** or **M** and choose **Library → Browse papers**. Type part of a filename, then press Enter to open the first result shown. The library lists PDFs directly in the folder, 40 at a time. You can also drop a folder on the executable.
+
+Focus is the default for new installations. New papers start at the first passage after a recognized abstract heading. Existing papers resume at the saved passage. Open **More → Paper → Pages** for a short list of previews. The current page is marked. Choose a preview or move through earlier and later pages. To jump directly to page 12, press **Ctrl+F** and enter `#12`.
+
+- Press **Right** to keep reading without interruptions. Recall is **On demand** by default. Choose **More → Reading → Recall this passage** to review the current idea. Typing is optional. Press **Enter** to see the original wording. For scheduled pauses, choose one, three or five passages under **More → Customize → Reading mode → Recall**.
+- Press **R** to reread the current group. **H** brings up nearby context. Press **Esc** to return.
+- Press **D** to step through a dense passage with the arrow keys. This splits the original wording using punctuation, connecting words and length. It can split a phrase in the middle. Use **Ctrl+F** to find other uses of a term, then **Return to place** after jumping.
+- **Space** reads just the current passage in Focus. Other reading modes speak to the end of the page.
+
+## Optional explanations
+
+Press **E** while reading, or press **D** and then **E** to focus on one part. Choose **Ask** on the left to request an explanation. To change the request first, open **Options** on the right. Choose **What do you need?** to switch to FlowGate or Quick check, **Context** to choose how much text to include, **Model** to select a provider and model, or **Question** to add your own question.
+
+Build up shows one step at a time. Use **Next step** and **Previous step** or the arrow keys to move within an answer. **Back** or **Esc** returns to the prior explanation or the reading view that opened it. If a model ignores the requested format, read the plain response and check it against the original.
+
+When FolioQuest detects a figure or table, click the preview or **Enlarge** to inspect it locally. Point to a detail and roll the mouse wheel to zoom there. You can also use **+** and **−** to zoom and drag to pan. Select **Fit** or press **0** to reset the view. Click outside the image, choose **Close** or press **Esc** to return.
+
+Choose **Explain figure** and review the selected provider and context. **Ask with text only** sends the caption and selected text context without the image. For a caption-based explanation, keep the scope at the current passage. **Ask with image** also uploads the preview to the chosen provider. Check the whole preview first, since it can include the entire page. Zooming in does not change what gets sent.
+
+**FlowGate** lets you edit the research question. It asks for a method you might borrow and evidence for or against your hypothesis. **Q** starts a quick check. Pick an answer with 1, 2 or 3 and explain your choice aloud or in the window. Enter reveals the reasoning. Typed practice answers stay in memory and are never included in requests. Press Esc to return.
+
+The provider menu includes LM Studio, Ollama, a configurable local port and OpenAI. Use Refresh models or enter an exact model ID. Select a text generation model. The local connectors use a loopback server with a compatible /v1/chat/completions endpoint. The default ports are 3002, 11434 and 1234. The hosted connector uses the Responses API. Set OPENAI_API_KEY in the environment before starting the app. FOLIO_LOCAL_API_KEY is optional for local servers.
+
+FolioQuest also reads provider and model entries from ~/.config/opencode/opencode.json and the providers sections of ~/.dsh/profiles/{desktop,headless,web}/cordis.patch.yml when opening Explain. These entries depend on the corresponding local key files or environment variables and reachable endpoints. A configured model can still be offline or incompatible. Refresh queries only the selected provider. There is no automatic fallback.
+
+The default scope includes the current passage. Previous 3 adds up to three preceding passages. All so far includes everything up to the current passage. Whole paper includes all extracted text including OCR, without figures. The target is repeated separately. The app rejects inputs over 2 MB and the selected model can have a smaller context limit. Try a smaller scope if a request fails. Cancel stops waiting but a server may continue processing.
+
+## Build on Windows
+
+1. Extract the entire archive to a short local path, for example `C:\FolioQuest`. Do not run scripts inside the ZIP.
+2. Install [Visual Studio Build Tools 2022](https://visualstudio.microsoft.com/downloads/) with **Desktop development with C++**, the MSVC x64 tools and a Windows SDK containing x64 `fxc.exe`. Install [stable Rust for Windows MSVC](https://rustup.rs/) with the default x64 host. Use a recent stable toolchain with Rust 2024 support. If Rust is already installed, run `rustup update stable`. Reopen the terminal after installing.
+3. Double-click `Build.cmd`. The first build needs internet access, disk space for Cargo dependencies, and time to compile GPUI. The build downloads the pinned Windows PDFium wheel from PyPI, checks its SHA-256 digest, copies the DLL and notices, generates a Cargo lockfile if missing, runs native tests, and builds the application. If PowerShell script execution is restricted, use the workflow below or an approved development environment.
+4. After a successful build, launch `dist\FolioQuest\FolioQuest.exe`. Keep the DLL beside the executable. The folder is portable. The build also writes `dist\FolioQuest-Windows-x64.zip`.
+
+For a terminal build use `powershell.exe -NoProfile -File .\tools\Build.ps1`. The script stops on build or test failure. If necessary set `GPUI_FXC_PATH` to your installed x64 Windows SDK shader compiler. Keep the supplied Cargo.lock for repeat builds.
+
+### Alternative Windows build
+
+The [Windows build](https://github.com/ahnafnafee/FolioQuest/actions/workflows/windows.yml) runs on push and manual dispatch. Download the artifact from a successful run, then extract the portable ZIP.
+
+## First reading session
+
+Open a PDF, or drop it onto the executable in File Explorer. If you see a **Start at Abstract** button, use it to skip the title page. The **Return to place** button preserves the prior location on a jump.
+
+- **Guided** keeps earlier text visible. **I'm lost** shows the preceding passage and earlier passages with shared terms. Links use literal overlap and may be unrelated. They are suggestions, not generated scientific explanations.
+- **Quiet** removes secondary controls. Switch back through **Customize**. The **Previous passage** setting independently controls the previous text.
+- **Clue hunt** offers an optional missing-word challenge. The original passage is always available. Pick a round length of 1, 3, 5 or 8 distinct clues. There is no timer or missed-answer penalty. A matching word does not establish full understanding.
+- **Customize** adjusts font, size, width, line spacing, theme, reading style, Windows voice rate, and word pace. Google Sans is the default. Select **Verdana** under **Text and spacing** to switch back.
+- Open **Customize → Theme** to see light and dark previews. Slack uses plum accents and GitHub uses blue on neutral backgrounds. **High Contrast** adds stronger outlines. **Blue** uses shades of one hue. A checkmark identifies your current choice.
+- **Source** renders the original page. Check this for superscripts, equations, pictures, table cells and multi-column ordering. Zoom and scroll to inspect details.
+- **OCR** reads the current page or all pages with no text layer. Windows OCR uses an installed profile language. Pages that could not be recognized keep their source. Review OCR against the page. Restore the PDF text layer in Source if needed. OCR and speech require Windows PowerShell and supported local Windows components.
+- **Listen** uses the default Windows System.Speech voice. Moving to a different passage stops speech. **One word** offers self-paced centered playback. One-word view uses the extracted text, so pictures and formula images require Source.
+- **Export** saves a standalone HTML reading edition with the full extracted text, saved notes, current type settings and a copy of the original PDF. Open it in a browser. Use its print button to save a PDF of the reading text. The original source button uses the embedded PDF in a new tab. A printed copy does not embed the source. If your browser blocks a new tab, use the source file in the desktop app.
+
+## Shortcuts
+
+| Key | Action |
+|---|---|
+| Ctrl+O | Open a PDF |
+| Left and right | Move one passage |
+| Page Up and Page Down | Move one page |
+| Ctrl+F | Find words or type #12 to jump to page 12 |
+| B / N | Bookmark / edit note |
+| H | Pick up the thread |
+| Space | Start or stop speech, or play and pause in One word |
+| Esc | Return to the reader |
+| Enter | Confirm search, password or note |
+
+While editing, use **Left** and **Right** to move the caret, hold **Ctrl** to move by word, or press **Home** and **End** to jump to either end. Hold **Shift** with those keys to select text. **Ctrl+A** selects everything. Use **Ctrl+C**, **Ctrl+X** and **Ctrl+V** to copy, cut and paste. Passwords cannot be copied or cut. Save a blank note to remove it. Search lists up to 30 matches.
+
+## Data and limitations
+
+- PDF extraction, reading, phrase splitting, saved guides and notes work offline. Model discovery contacts the selected server. Sending an explanation request shares the text in the selected scope, target, prompt and optional question with that provider. FlowGate also sends your research question. Even a loopback server may forward requests. The app does not attach PDF files, paths or saved notes to requests. Preferences save provider and model identifiers and the research question, without credentials. There is no cloud synchronization.
+- Recently opened paths and preferences are in `%LOCALAPPDATA%\FolioQuest\preferences.json`. Progress, paths, bookmarks, clues, annotations and recognized OCR are stored in a per-document JSON file there. Editing a source PDF creates a new content ID. Clearing recent paths leaves the per-document journal. Close the app and delete that directory to erase all saved state.
+- Passwords are used for opening and rendering, not written to the journal. Journals, notes, temporary render files and exported reading text are **not encrypted**. Temporary page images normally disappear when the book closes. A crash may leave them in the Windows temp folder. Use trusted PDFs and protect sensitive exports. This build has no separate PDF sandbox.
+- Some files have missing fonts, image-only formulas, hidden text, custom encodings, rotations or complex layouts. No automated extraction guarantees perfect ordering or all visual information. Compare with Source. File permissions and unsupported encryption may prevent access. OCR can be slow and imperfect. Very large files may exhaust memory. The app does not create a summary or an AI-authored game narrative.
+- This is an experimental accessibility tool. It has not been clinically validated.
+
+## Verification
+
+Build.ps1 runs Cargo tests with the packaged PDFium DLL. The test fixtures are `tests/layout.pdf` (two columns, image-only text, then a final page) and `tests/locked.pdf` (test password `paper`). After building, manually check OCR on page 2, local speech, search for #3, note saving, closing and reopening, an export, and the original PDF button. See CHECKS.md for the tests completed before packaging.
+
+Developer-only reference check, independent of the Rust app, requires Python and pypdfium2 5.13.0. Run `python tools/check_pdf.py` to exercise the same PDFium C calls on the included fixtures.
+
+
+## Screenshots
+
+These examples use a synthetic paper about cycling.
+
+### Reading a passage
+
+![A single abstract passage with Explain, Back and Next](screenshots/passage.png)
+
+### Following a figure
+
+![The reader shows a chart below the passage](screenshots/windows.png)
+
+![The expanded figure with zoom, fit and close controls](screenshots/zoom.png)
+
+### Android
+
+<img src="screenshots/android.png" alt="Reading on Android in a dark theme" width="320">

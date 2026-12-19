@@ -1,0 +1,59 @@
+# FolioQuest for Android
+
+For a Pixel running Android 15 or later, install the signed debug APK. It is a development build. Keep the same signing key for updates.
+
+## Reading
+
+Choose **Theme** on the home screen or **More → Reading settings → Theme** while reading. In the original page view, choose **More → Theme**. The thirteen color choices match Windows, including high-contrast and blue variants. Your phone remembers its choice. Original PDF pages keep their printed colors.
+
+When a passage mentions a numbered figure or table, tap **View Figure** or **View Table**. The reader looks for a nearby matching caption in the PDF, displays its original page and shows a passage mentioning the same number when available. Tap the page to zoom and drag to pan. **Return to passage** restores your place. Caption detection uses extracted text and may miss unusual layouts or scans. This works offline.
+
+Choose **Open a PDF** to browse Files, or choose FolioQuest when opening a PDF in another app. Back and Next move through the paper. **More → Break it down** shows one phrase at a time. **More → Page and paper** shows the original page, starts the page over or lets you choose another paper. Android Back leaves a phrase, original page, recall or figure before leaving the reader. Resume remembers the current phrase or original-page mode. Pages with no extractable text open in the original view.
+
+**More → Reading settings** adjusts passage text from 16 to 36 sp. Choose a local TTF or OTF file such as Verdana up to 16 MiB. The app keeps a private copy until you replace it or switch back to Google Sans.
+
+**More → Recall this passage** hides the source while you write what you remember. Tap **Compare with passage** to see both versions. The answer stays on that screen. There is no score or automatic interruption.
+
+The most recent PDF is copied into private app storage so Resume works offline. Opening another paper replaces that copy. Position is remembered by file content, even if you rename a PDF. The file limit is 256 MiB. This version has no password prompt, OCR or PC progress synchronization.
+
+## Optional explanations
+
+Open **More → Explain** while reading a passage. **Options → Question** opens the question field directly. Choose **What do you need?** for a step-by-step explanation, plain language, definitions, a cycling game example, a connection to FlowGate or a quick check. **Context** defaults to this passage. You can include the previous three passages, everything so far or the whole paper.
+
+Use **Set up** or **Options → Model** to enter an OpenAI-compatible API base, model ID and optional API key. The phone can reach an HTTPS endpoint or your own server at a Tailscale IPv4 address, for example `http://100.64.0.1:1234/v1`. Use the actual address and port of your model server. Library pairing is separate. The app remembers the base and model ID, and holds the API key in memory for this activity only.
+
+Only tapping **Ask** sends the selected text, context and question to the configured endpoint. For figures and tables, **Explain the text** uses available caption and reference text. The model receives no page images. Check its answers against the original. Large context requests are limited to 400,000 characters.
+
+## PC library
+
+Start the FolioQuest library bridge on your PC. Choose one route.
+
+- **Tailscale** requires both devices on the same tailnet. The app accepts Tailscale IPv4 addresses on port 47836. HTTP relies on the Tailscale tunnel for transport security. Debug builds also accept 10.0.2.2 on that port for emulator tests.
+- **OpenTunnel** is optional and routes library traffic through the tunnel provider. Keep the tunnel active. Paste the full link in the form `https://<route>.<id>.opentunnel.xyz#<token>` with lowercase hostname labels and no explicit port, slash, path or query. HTTPS uses port 443.
+
+Tap **PC library** and choose **Scan QR** to scan the code shown on the PC. Google Play services handles scanning without giving FolioQuest camera access. If the scanner is unavailable, paste the link and tap **Check link**. Confirm the displayed address matches the PC, then tap **Connect**. Filter titles and tap one to download that PDF. Keep the PC awake to open other papers. The app refuses redirects and never switches routes automatically. To change routes, use **Disconnect PC**, then pair again. This removes the stored link and leaves the last PDF available offline.
+
+The pairing link contains a bearer credential. Keep it private. The app stores it in private preferences with backup disabled.
+
+## Build
+
+From this folder, use JDK 17, Android SDK platform 36 and build tools 36, and run `./gradlew.bat assembleDebug` on Windows. The APK appears at `build/outputs/apk/debug/FolioQuest-debug.apk`. The Gradle task copies the icon, Google Sans font and accompanying notice from the repository's assets directory.
+
+Run the offline pairing and passage checks in PowerShell from this folder.
+
+```powershell
+$sdkJar = "$env:ANDROID_HOME/platforms/android-36/android.jar"
+& "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 -d build/check -cp $sdkJar src/Library.java src/Passages.java src/Figures.java src/Model.java tests/PairingTest.java tests/PassagesTest.java tests/FiguresTest.java tests/ModelTest.java
+& "$env:JAVA_HOME/bin/java.exe" -cp "build/check;$sdkJar" app.folioquest.reader.PairingTest
+& "$env:JAVA_HOME/bin/java.exe" -cp "build/check;$sdkJar" app.folioquest.reader.PassagesTest
+& "$env:JAVA_HOME/bin/java.exe" -cp "build/check;$sdkJar" app.folioquest.reader.FiguresTest
+& "$env:JAVA_HOME/bin/java.exe" -cp "build/check;$sdkJar" app.folioquest.reader.ModelTest
+& "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 -d build/check src/Palette.java tests/PaletteTest.java
+& "$env:JAVA_HOME/bin/java.exe" -cp build/check app.folioquest.reader.PaletteTest
+```
+
+## Pixel layout matrix
+
+With the eight synthetic PDFs under target/papers, a running test emulator, cached Gradle dependencies, agent-device, adb and Python with Pillow, run `python Android/tests/matrix.py emulator-5554` from the repository root. This creates a separate test application ID, opens the fixtures in the native reader and saves scaled view captures under Android/build/matrix. Inspect contact.png and interactions.png alongside log.txt. Page and passage indices in the log start at zero.
+
+The reader shows the original page when it detects a persistent center gutter between two text blocks. This heuristic can miss irregular columns. Use More to check the original whenever the extracted order looks wrong. Tap the original page to open a full-screen viewer. Pinch or use the zoom buttons, then drag to pan. With a mouse, scroll the wheel to zoom around the pointer and drag with the primary button to pan. Fit restores the full page. Close or use Android Back to return to the same position.

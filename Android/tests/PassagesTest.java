@@ -1,0 +1,19 @@
+package app.folioquest.reader;
+import java.util.Arrays;
+public class PassagesTest {
+    static void check(String text,String... expected){
+        if(!Passages.parse(text).equals(Arrays.asList(expected)))throw new AssertionError(text);
+    }
+    public static void main(String[] args){
+        check("RIGHT COLUMN\nWhy did the difficulty change?","RIGHT COLUMN","Why did the difficulty change?");
+        check("Title\r\nAbstract. Exercise games\r\ncan be fun. Why?", "Title","Abstract","Exercise games can be fun.","Why?");
+        check("ABSTRACT—A test.","Abstract","A test.");
+        check("  \n");
+        String prose="The first group cycled faster.";
+        if(!Passages.parsePage("1\n"+prose,1).equals(Arrays.asList(prose)))throw new AssertionError();
+        if(!Passages.parsePage(prose+"\r\n2\n",2).equals(Arrays.asList(prose)))throw new AssertionError();
+        if(!Passages.parsePage(prose+"\n3",2).equals(Arrays.asList(prose,"3")))throw new AssertionError();
+        if(!Passages.parsePage("1",1).equals(Arrays.asList("1")))throw new AssertionError();
+        System.out.println("8 passage checks passed.");
+    }
+}

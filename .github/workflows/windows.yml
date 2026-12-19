@@ -1,0 +1,20 @@
+name: Windows portable app
+on: [workflow_dispatch, push]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use stable Rust with MSVC
+        run: rustup default stable-x86_64-pc-windows-msvc
+      - name: Compile, test and package
+        shell: pwsh
+        run: ./tools/Build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FolioQuest-Windows-x64
+          path: dist/FolioQuest-Windows-x64.zip
+          if-no-files-found: error

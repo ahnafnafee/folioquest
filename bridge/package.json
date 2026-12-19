@@ -1,0 +1,7 @@
+{
+ "name":"folioquest-tunnel",
+ "private":true,
+ "type":"module",
+ "dependencies":{"@opentunnel/client":"0.7.0","undici":"7"},
+ "devDependencies":{"esbuild":"0.25.12"}
+}

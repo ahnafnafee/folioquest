@@ -1,0 +1,429 @@
+use crate::{Panel, Reader, explain::*, providers};
+use gpui::Context;
+#[derive(Clone)]
+pub enum Command {
+    Diagram,
+    SendImage,
+    Original,
+    Details,
+    Options,
+    Section(usize),
+    Open,
+    Check,
+    Pick(usize),
+    Providers,
+    Select(usize),
+    Models,
+    Model(String),
+    Refresh,
+    Edit(&'static str),
+    Save,
+    Back,
+    Scope(usize),
+    Task(usize),
+    Send,
+    Cancel,
+    More,
+    Less,
+    Full,
+    Previous,
+}
+fn select_task(t: &mut Session, cfg: &mut Config, n: usize, has_guide: bool) -> bool {
+    t.set_options(false);
+    if n == cfg.task {
+        return false;
+    }
+    t.remember(
+        cfg,
+        !t.diagram && cfg.task == 0 && t.fragment.is_none() && has_guide,
+    );
+    cfg.task = n;
+    true
+}
+
+#[test]
+fn options_return_to_answer_after_task_change_or_reselection() {
+    for n in [0, 4, 5] {
+        let mut cfg = Config::default();
+        let mut t = Session {
+            answer: "first|||second".into(),
+            options: true,
+            section: Some(0),
+            shown: 1,
+            ..Default::default()
+        };
+        let changed = select_task(&mut t, &mut cfg, n, false);
+        assert_eq!(changed, n != 0);
+        assert!(!t.options && t.section.is_none());
+        if changed {
+            t.answer = "new answer".into();
+            t.previous(&mut cfg);
+        }
+        assert_eq!(cfg.task, 0);
+        assert_eq!(t.answer, "first|||second");
+        assert_eq!(t.shown, 1);
+        assert!(!t.options && t.history.is_empty());
+    }
+}
+
+#[test]
+fn progressive_sections_keep_the_answer_and_never_push_history() {
+    let mut t = Session {
+        answer: "one|||two".into(),
+        shown: 1,
+        models: vec!["example".into()],
+        ..Default::default()
+    };
+    t.set_options(true);
+    for section in 0..4 {
+        t.details = true;
+        t.toggle_section(section);
+        assert_eq!(t.section, Some(section));
+        assert!(!t.details);
+        t.toggle_section(section);
+        assert!(t.options && t.section.is_none());
+    }
+    t.toggle_section(3);
+    t.set_options(false);
+    assert!(!t.options && t.section.is_none());
+    assert_eq!(t.answer, "one|||two");
+    assert_eq!(t.shown, 1);
+    assert_eq!(t.models, ["example"]);
+    assert!(t.history.is_empty());
+}
+
+impl Reader {
+    pub fn tutor_action(&mut self, c: Command, cx: &mut Context<Self>) {
+        use Command::*;
+        let Some(book) = &self.book else { return };
+        let image_path = if matches!(c, SendImage) {
+            self.diagram_path()
+        } else {
+            None
+        };
+        let cfg = &mut self.s.explainer;
+        let t = &mut self.tutor;
+        if t.cancel.is_some() && !matches!(c, Cancel) {
+            return;
+        }
+        t.error.clear();
+        match c {
+            Original => {
+                t.original = !t.original;
+                return;
+            }
+            Details => {
+                t.details = !t.details;
+                return;
+            }
+            Options => {
+                t.set_options(!t.options);
+                return;
+            }
+            Section(n) => {
+                t.toggle_section(n);
+                return;
+            }
+            Pick(n) => {
+                t.choice = Some(n);
+                t.reason.clear();
+                t.shown = 0;
+                self.edit.clear();
+                t.field = Some("reason");
+                return;
+            }
+            Open | Check | Diagram => {
+                let check = matches!(c, Check);
+                let diagram = matches!(c, Diagram);
+                if diagram && book.diagram().is_none() {
+                    self.status = "No diagram detected here. Check the source page.".into();
+                    return;
+                }
+                if self.panel == Panel::Explain {
+                    if check {
+                        self.tutor_action(Task(5), cx);
+                        return;
+                    }
+                    t.remember(cfg, false);
+                    t.diagram = diagram;
+                    t.set_options(false);
+                    t.fragment = None;
+                    cfg.task = 0;
+                    return;
+                }
+                let card = book.guide().map(|g| g.check.clone());
+                let fragment = (self.panel == Panel::Split).then_some(self.word);
+                self.stop();
+                self.tutor.reset();
+                self.tutor.diagram = diagram;
+                self.tutor.fragment = fragment;
+                self.panel = Panel::Explain;
+                self.edit.clear();
+                self.tutor.routes = providers::routes();
+                let cfg = &mut self.s.explainer;
+                if check {
+                    cfg.task = 5;
+                    if let Some(card) = card {
+                        self.tutor.answer = card;
+                        self.tutor.offline = true;
+                    }
+                } else {
+                    cfg.task = 0
+                }
+                cfg.route = self
+                    .tutor
+                    .routes
+                    .iter()
+                    .find(|r| r.id == cfg.imported)
+                    .cloned();
+                if let Some(r) = &cfg.route {
+                    self.tutor.models = r.models.clone()
+                }
+                return;
+            }
+            Providers => {
+                self.panel = Panel::Providers;
+                return;
+            }
+            Select(n) => {
+                if (n < PROVIDERS.len() && cfg.imported.is_empty() && cfg.provider == n)
+                    || n.checked_sub(PROVIDERS.len())
+                        .and_then(|i| t.routes.get(i))
+                        .is_some_and(|r| r.id == cfg.imported)
+                {
+                    self.panel = Panel::Models;
+                    self.edit.clear();
+                    return;
+                }
+                t.remember(cfg, false);
+                cfg.route = n
+                    .checked_sub(PROVIDERS.len())
+                    .and_then(|i| t.routes.get(i))
+                    .cloned();
+                cfg.imported = cfg.route.as_ref().map(|r| r.id.clone()).unwrap_or_default();
+                cfg.provider = if cfg.route.is_some() { 0 } else { n.min(3) };
+                t.models = cfg
+                    .route
+                    .as_ref()
+                    .map(|r| r.models.clone())
+                    .unwrap_or_default();
+                self.panel = Panel::Models;
+                self.edit.clear();
+            }
+            Models => {
+                self.panel = Panel::Models;
+                self.edit.clear();
+                return;
+            }
+            Model(id) => {
+                t.set_options(false);
+                if cfg.model() == id.trim() {
+                    self.panel = Panel::Explain;
+                    self.edit.clear();
+                    return;
+                }
+                t.remember(cfg, false);
+                if cfg.imported.is_empty() {
+                    cfg.models[cfg.provider] = id
+                } else {
+                    cfg.chosen.insert(cfg.imported.clone(), id);
+                }
+                self.panel = Panel::Explain;
+                self.edit.clear();
+            }
+            Edit(field) => {
+                t.field = Some(field);
+                self.edit = match field {
+                    "port" => cfg.ports[cfg.provider].to_string(),
+                    "research" => cfg.research.clone(),
+                    _ => t.question.clone(),
+                };
+                return;
+            }
+            Save => {
+                if t.field == Some("reason") {
+                    t.reason = std::mem::take(&mut self.edit);
+                    t.field = None;
+                    t.shown = 1;
+                    return;
+                }
+                if self.panel == Panel::Models && t.field.is_none() {
+                    let q = self.edit.trim();
+                    let id = t
+                        .models
+                        .iter()
+                        .find(|m| m.eq_ignore_ascii_case(q))
+                        .or_else(|| {
+                            t.models
+                                .iter()
+                                .find(|m| m.to_lowercase().contains(&q.to_lowercase()))
+                        })
+                        .cloned()
+                        .unwrap_or_else(|| q.into());
+                    if !id.is_empty() {
+                        self.tutor_action(Model(id), cx)
+                    }
+                    return;
+                }
+                match t.field {
+                    Some("port") => {
+                        if let Ok(n @ 1..) = self.edit.trim().parse::<u16>() {
+                            t.remember(cfg, false);
+                            cfg.ports[cfg.provider] = n;
+                            t.models.clear();
+                            cfg.models[cfg.provider].clear()
+                        } else {
+                            t.error = "Use a port from 1 to 65535.".into();
+                            return;
+                        }
+                    }
+                    Some("research") => {
+                        if cfg.research != self.edit.trim() {
+                            t.remember(cfg, false);
+                            cfg.research = self.edit.trim().to_owned()
+                        }
+                        t.set_options(false)
+                    }
+                    _ => {
+                        if t.question != self.edit.trim() {
+                            t.remember(cfg, false);
+                            t.question = self.edit.trim().to_owned()
+                        }
+                        t.set_options(false)
+                    }
+                }
+                t.field = None;
+                self.edit.clear();
+            }
+            Back => {
+                if t.field.take().is_none() {
+                    self.panel = Panel::Explain
+                }
+                self.edit.clear();
+                return;
+            }
+            Scope(n) => {
+                t.set_options(false);
+                if cfg.scope == n {
+                    return;
+                }
+                t.remember(cfg, false);
+                cfg.scope = n
+            }
+            Task(n) => {
+                if !select_task(t, cfg, n, book.guide().is_some()) {
+                    return;
+                }
+                if !t.diagram && n == 5 && t.fragment.is_none() {
+                    if let Some(g) = book.guide() {
+                        t.answer = g.check.clone();
+                        t.offline = true;
+                    }
+                }
+                t.shown = 0;
+                return;
+            }
+            Full => {
+                t.set_options(false);
+                t.remember(cfg, false);
+                t.fragment = None
+            }
+            More => {
+                t.advance(cfg.task);
+                return;
+            }
+            Less => {
+                t.shown = t.shown.saturating_sub(1);
+                return;
+            }
+            Previous => {
+                t.previous(cfg);
+                self.edit.clear();
+                return;
+            }
+            Cancel => {
+                t.cancel.take();
+                t.generation += 1;
+                return;
+            }
+            Refresh | Send | SendImage => {
+                let with_image = matches!(c, SendImage);
+                if with_image && (!t.diagram || image_path.is_none()) {
+                    t.error =
+                        "The diagram preview is unavailable. Reopen it or choose text only.".into();
+                    return;
+                }
+                let prompt = if matches!(c, Send | SendImage) {
+                    if cfg.model().is_empty() {
+                        self.panel = Panel::Models;
+                        return;
+                    }
+                    let input = Input::for_book(book, cfg, t);
+                    if t.diagram {
+                        let Some(d) = book.diagram() else {
+                            t.error = "Diagram unavailable. Reopen it.".into();
+                            return;
+                        };
+                        Some(diagram_prompt(
+                            cfg,
+                            &input,
+                            &t.question,
+                            d.page,
+                            &d.label,
+                            &d.caption,
+                            with_image,
+                        ))
+                    } else {
+                        Some(input.prompt(cfg, &t.question))
+                    }
+                } else {
+                    None
+                };
+                let cfg = cfg.clone();
+                t.generation += 1;
+                let generation = t.generation;
+                let (stop, rx) = async_channel::bounded(1);
+                t.cancel = Some(stop);
+                let (tx, results) = async_channel::bounded(1);
+                std::thread::spawn(move || {
+                    let result = if let Some(path) = image_path {
+                        crate::explain::run_image(cfg, prompt, rx, &path)
+                    } else {
+                        crate::explain::run(cfg, prompt, rx)
+                    };
+                    let _ = tx.send_blocking(result);
+                });
+                cx.spawn(async move |this, cx| {
+                    let result = results
+                        .recv()
+                        .await
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("Provider worker stopped.")));
+                    let _ = this.update(cx, |r, cx| {
+                        let t = &mut r.tutor;
+                        if t.generation != generation {
+                            return;
+                        }
+                        t.cancel = None;
+                        match result {
+                            Ok(Reply::Models(names)) => {
+                                t.models.extend(names);
+                                t.models.sort();
+                                t.models.dedup();
+                            }
+                            Ok(Reply::Text(text)) => {
+                                // A failed or cancelled retry must leave the current step intact.
+                                t.remember(&r.s.explainer, false);
+                                t.set_options(false);
+                                t.answer = text;
+                            }
+                            Err(e) => t.error = e.to_string(),
+                        }
+                        cx.notify()
+                    });
+                })
+                .detach();
+                return;
+            }
+        }
+    }
+}

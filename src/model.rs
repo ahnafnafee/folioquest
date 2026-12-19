@@ -1,0 +1,469 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
+#[derive(Clone, Debug)]
+pub struct Passage {
+    pub page: usize,
+    pub text: String,
+    pub heading: String,
+    pub blank: bool,
+}
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Journal {
+    pub layout: u8,
+    pub start: usize,
+    pub at: usize,
+    pub pin: Option<usize>,
+    pub marks: BTreeSet<usize>,
+    pub notes: BTreeMap<usize, String>,
+    pub found: BTreeSet<usize>,
+    pub ocr: BTreeMap<usize, String>,
+    pub path: PathBuf,
+}
+impl Journal {
+    pub fn block_start(&self, interval: usize) -> usize {
+        if interval == 0 {
+            return self.at.saturating_sub(2);
+        }
+        if self.start <= self.at && self.at - self.start < interval {
+            self.start
+        } else {
+            self.at
+        }
+    }
+}
+pub fn abstract_start(ps: &[Passage]) -> Option<usize> {
+    let n = ps
+        .iter()
+        .take(150)
+        .position(|p| p.text.eq_ignore_ascii_case("abstract"))?;
+    ps.get(n + 1).filter(|p| !p.blank).map(|_| n + 1)
+}
+
+pub fn phrases(t: &str) -> Vec<String> {
+    let mut parts = vec![];
+    let mut current = vec![];
+    for w in t.split_whitespace() {
+        if current.len() >= 6
+            && matches!(
+                w,
+                "because"
+                    | "while"
+                    | "which"
+                    | "although"
+                    | "whereas"
+                    | "that"
+                    | "and"
+                    | "but"
+                    | "when"
+                    | "to"
+            )
+        {
+            parts.push(current.join(" "));
+            current.clear();
+        }
+        current.push(w);
+        if current.len() >= 14 || current.len() >= 4 && w.ends_with([',', ';', ':', '—']) {
+            parts.push(current.join(" "));
+            current.clear();
+        }
+    }
+    if !current.is_empty() {
+        parts.push(current.join(" "))
+    }
+    parts
+}
+
+pub fn papers(dir: &std::path::Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut paths: Vec<_> = std::fs::read_dir(dir)?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pdf")) && p.is_file())
+        .collect();
+    paths.sort_by_cached_key(|p| {
+        let name = p
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase();
+        (
+            name.split('.')
+                .next()
+                .unwrap_or("")
+                .parse::<usize>()
+                .unwrap_or(usize::MAX),
+            name,
+        )
+    });
+    Ok(paths)
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub explainer: crate::explain::Config,
+    pub library: Option<PathBuf>,
+    pub font: usize,
+    pub size: i32,
+    pub space: i32,
+    pub theme: usize,
+    pub mode: usize,
+    pub speed: i32,
+    pub wpm: u64,
+    pub goal: usize,
+    pub interval: usize,
+    pub prev: bool,
+    pub width: i32,
+    pub recent: Vec<PathBuf>,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            explainer: Default::default(),
+            library: None,
+            font: 0,
+            size: 23,
+            space: 16,
+            theme: 0,
+            mode: 3,
+            speed: 0,
+            wpm: 150,
+            goal: 3,
+            interval: 0,
+            prev: true,
+            width: 770,
+            recent: vec![],
+        }
+    }
+}
+// Slot zero follows the default. Preserve the stored indices of the other faces.
+pub const FONTS: [&str; 6] = ["Google Sans", "Segoe UI", "Arial", "Tahoma", "Calibri", "Verdana"];
+pub const PALETTES: [(&str, u32, u32, u32, u32, u32, u32); 13] = [
+    (
+        "Paper", 0xf7faf4, 0xffffff, 0x172820, 0x485a50, 0x21523c, 0xe8f0e5,
+    ),
+    (
+        "Glacier", 0xebf3ff, 0xfaffff, 0x1b2f49, 0x455d79, 0x185692, 0xd5e6fa,
+    ),
+    (
+        "Apricot", 0xffefe1, 0xfffbf4, 0x39261d, 0x715746, 0x914025, 0xf7dfca,
+    ),
+    (
+        "Orbit", 0x191927, 0x25263c, 0xf7f4ff, 0xbdbdd7, 0xc4b6ff, 0x454566,
+    ),
+    (
+        "Forest", 0x111b16, 0x202c23, 0xe1eee3, 0xb6c9bb, 0xa9d9b6, 0x324c3c,
+    ),
+    (
+        "Slack Light", 0xf9f5fa, 0xffffff, 0x221c24, 0x59475c, 0x611f69, 0xeee3f0,
+    ),
+    (
+        "Slack Dark", 0x1a101d, 0x29152d, 0xfff5ff, 0xe1c8e5, 0xf3aff9, 0x462747,
+    ),
+    (
+        "GitHub Light", 0xf6f8fa, 0xffffff, 0x1f2328, 0x424a53, 0x0550ae, 0xeaeef2,
+    ),
+    (
+        "GitHub Dark", 0x0d1117, 0x161b22, 0xf0f6fc, 0xb1bac4, 0x79c0ff, 0x262c36,
+    ),
+    (
+        "High Contrast Light", 0xffffff, 0xffffff, 0x000000, 0x161616, 0x000000, 0xeeeeee,
+    ),
+    (
+        "High Contrast Dark", 0x000000, 0x000000, 0xffffff, 0xeeeeee, 0xffff66, 0x202020,
+    ),
+    (
+        "Blue Light", 0xf3f8fc, 0xffffff, 0x051a2d, 0x30445a, 0x003f78, 0xe0edf7,
+    ),
+    (
+        "Blue Dark", 0x071625, 0x102236, 0xf2f8ff, 0xc5dcf3, 0x95d5ff, 0x20374f,
+    ),
+];
+pub fn shorten(s: &str, n: usize) -> String {
+    let mut it = s.chars();
+    let mut t = it.by_ref().take(n).collect::<String>();
+    if it.next().is_some() {
+        t.push('…')
+    }
+    t
+}
+fn heading(s: &str) -> bool {
+    let n = s.split_whitespace().count();
+    n <= 10
+        && s.len() < 95
+        && s.chars().next().is_some_and(char::is_uppercase)
+        && !s.ends_with(['.', ',', ':', ';', '-'])
+        && (s.chars().all(|c| !c.is_lowercase())
+            || s.split_whitespace()
+                .filter(|w| w.chars().next().is_some_and(char::is_uppercase))
+                .count()
+                * 2
+                > n)
+}
+pub fn parse(pages: &[String], journal: &Journal) -> Vec<Passage> {
+    let mut out = vec![];
+    let mut title = "Opening".to_string();
+    for (page, raw) in pages.iter().enumerate() {
+        let input = journal.ocr.get(&page).unwrap_or(raw);
+        let mut buf = String::new();
+
+        let clean_input = input.replace(['\u{2}', '\u{ad}'], "");
+        if clean_input.trim().is_empty() {
+            out.push(Passage {
+                page,
+                text: "No text layer detected. View the source or run OCR.".into(),
+                heading: title.clone(),
+                blank: true,
+            });
+            continue;
+        }
+        let mut emit = |text: &mut String, section: &str| {
+            if !text.is_empty() {
+                out.push(Passage {
+                    page,
+                    text: std::mem::take(text),
+                    heading: section.into(),
+                    blank: false,
+                })
+            }
+        };
+        for mut l in clean_input.lines().map(str::trim) {
+            if l.get(..8)
+                .is_some_and(|s| s.eq_ignore_ascii_case("abstract"))
+                && !l[8..].starts_with(char::is_alphanumeric)
+            {
+                emit(&mut buf, &title);
+                title = "Abstract".into();
+                buf.push_str(&l[..8]);
+                l = l[8..].trim_start_matches(['.', '—', '–', ':', '-', '�', ' ']);
+                emit(&mut buf, &title);
+            }
+            if l.is_empty() {
+                emit(&mut buf, &title);
+                continue;
+            }
+            let link = (l.starts_with("https://") || l.starts_with("http://"))
+                && !l.contains(char::is_whitespace);
+            let equation = l.split_once('=').is_some_and(|(a, b)| {
+                a.split_whitespace().count() == 1 && b.contains(['+', '*', '/', '^', '(', '√'])
+            });
+            if journal.layout >= 1 && (link || equation) {
+                emit(&mut buf, &title);
+                buf.push_str(l);
+                emit(&mut buf, &title);
+                continue;
+            }
+            if heading(l) {
+                emit(&mut buf, &title);
+                title = l.to_string();
+                buf.push_str(l);
+                emit(&mut buf, &title);
+                continue;
+            }
+            for word in l.split_whitespace() {
+                if !buf.is_empty() {
+                    buf.push(' ')
+                }
+                buf.push_str(word);
+                let clean = word.trim_end_matches(['”', '"', '’', ')']);
+                let end = !(journal.layout >= 1
+                    && matches!(clean, "Mrs." | "Ms." | "Figs." | "Eqs." | "."))
+                    && clean.ends_with(['.', '?', '!', '。', '！', '？'])
+                    && !matches!(
+                        clean,
+                        "Dr."
+                            | "Mr."
+                            | "Fig."
+                            | "et al."
+                            | "al."
+                            | "vs."
+                            | "e.g."
+                            | "i.e."
+                            | "Prof."
+                            | "Eq."
+                            | "No."
+                    );
+                if end || buf.len() > 900 {
+                    emit(&mut buf, &title)
+                }
+            }
+        }
+        emit(&mut buf, &title);
+    }
+    out
+}
+// Preserve references to other pages when OCR inserts new passages.
+pub fn remap(j: &mut Journal, old: &[Passage], new: &[Passage]) {
+    let map = |i: usize| {
+        let p = old[i.min(old.len() - 1)].page;
+        let start = old.partition_point(|x| x.page < p);
+        let next = new.partition_point(|x| x.page < p);
+        (next + i.saturating_sub(start)).min(new.partition_point(|x| x.page <= p) - 1)
+    };
+    j.at = map(j.at);
+    j.start = map(j.start);
+    j.pin = j.pin.map(map);
+    j.marks = j.marks.iter().copied().map(map).collect();
+    j.found = j.found.iter().copied().map(map).collect();
+    let mut notes = BTreeMap::<usize, String>::new();
+    for (i, v) in &j.notes {
+        let s = notes.entry(map(*i)).or_default();
+        if !s.is_empty() {
+            s.push('\n')
+        }
+        s.push_str(v)
+    }
+    j.notes = notes;
+}
+fn keys(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for w in s.split(|c: char| !c.is_alphanumeric() && c != '-') {
+        let t = w.to_lowercase();
+        if (w.len() >= 5 || w.len() >= 2 && w.chars().all(|x| x.is_uppercase()))
+            && ![
+                "their", "these", "which", "would", "those", "there", "about", "other", "between",
+                "where", "using", "during", "through", "could", "should", "study", "while",
+                "based", "results", "under", "above", "after", "these", "below", "before",
+            ]
+            .contains(&t.as_str())
+            && !out.contains(&t)
+        {
+            out.push(t)
+        }
+    }
+    out
+}
+pub fn links(ps: &[Passage], i: usize) -> Vec<(usize, String)> {
+    let terms = keys(&ps[i].text);
+    let mut best = vec![];
+    for n in (0..i).rev().take(800) {
+        let prev = keys(&ps[n].text);
+        let shared: Vec<_> = terms.iter().filter(|x| prev.contains(x)).cloned().collect();
+        if !shared.is_empty() {
+            best.push((shared.len(), n, shared.join(", ")))
+        }
+    }
+    best.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    best.into_iter().take(4).map(|(_, n, k)| (n, k)).collect()
+}
+pub fn challenge(ps: &[Passage], i: usize) -> Option<(String, String, String)> {
+    let s = &ps[i].text;
+    if ps[i].blank || s.split_whitespace().count() < 5 {
+        return None;
+    }
+    let words = keys(s);
+    let answer = words
+        .iter()
+        .filter(|x| x.len() < 26)
+        .max_by_key(|x| x.len())?;
+    let choice = (1..=ps.len().min(20))
+        .flat_map(|k| keys(&ps[(i + k) % ps.len()].text))
+        .find(|x| !words.contains(x) && x.len() < 24)?;
+    let mut mask = String::new();
+    let mut part = String::new();
+    for c in s.chars().chain([' ']) {
+        if c.is_alphanumeric() || c == '-' {
+            part.push(c)
+        } else {
+            if part.to_lowercase() == *answer {
+                mask.push_str("_____")
+            } else {
+                mask.push_str(&part)
+            }
+            part.clear();
+            mask.push(c)
+        }
+    }
+    Some((mask, answer.clone(), choice))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn isolate_formula_and_link_preserving_existing_layout() {
+        let raw = [
+            "x = sqrt(a + ... + b)\ncos(t) = (x . y) / z\nhttps://example.org/path\nRead on."
+                .to_owned(),
+        ];
+        let old: Journal = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.layout, 0);
+        assert!(parse(&raw, &old)[0].text.ends_with("..."));
+        let ps = parse(
+            &raw,
+            &Journal {
+                layout: 1,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            ps.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
+            raw[0].lines().collect::<Vec<_>>()
+        );
+    }
+    #[test]
+    fn reading_blocks() {
+        for label in ["Abstract.", "Abstract\n", "Abstract—", "Abstract�"] {
+            let ps = parse(
+                &[format!(
+                    "Title\n{label} This is a sen\u{2}tence. Another one."
+                )],
+                &Journal::default(),
+            );
+            let start = abstract_start(&ps).unwrap();
+            assert_eq!(ps[start].text, "This is a sentence.");
+            assert_eq!(ps[start].heading, "Abstract");
+        }
+        let mut j = Journal {
+            at: 6,
+            start: 4,
+            ..Default::default()
+        };
+        assert_eq!(j.block_start(3), 4);
+        assert_eq!(j.block_start(1), 6);
+        assert_eq!(j.block_start(0), 4);
+        j.at = 3;
+        assert_eq!(j.block_start(3), 3);
+        j.at = 7;
+        assert_eq!(j.block_start(3), 7);
+        assert_eq!(j.block_start(5), 4);
+        let s = "If this is a very long clause, the reader can pause and review the full sentence.";
+        assert!(phrases(s).len() > 1);
+        assert_eq!(phrases(s).join(" "), s);
+    }
+    #[test]
+    fn preserve() {
+        let t = "Abstract\nDr. Ray compared 7.5% with 8%. What happened?\nSame trend.";
+        let v = parse(&[t.into(), "".into()], &Journal::default());
+        assert_eq!(v.len(), 5);
+        assert!(v[4].blank);
+        assert_eq!(
+            v[..4]
+                .iter()
+                .flat_map(|p| p.text.split_whitespace())
+                .collect::<Vec<_>>(),
+            t.split_whitespace().collect::<Vec<_>>()
+        );
+    }
+    #[test]
+    fn evidence() {
+        let ps = parse(
+            &["The experiment used dance movements. Which dance movements were counted?".into()],
+            &Journal::default(),
+        );
+        assert_eq!(links(&ps, 1)[0].0, 0);
+        assert!(challenge(&ps, 1).unwrap().0.contains("_____"))
+    }
+    #[test]
+    fn ocr_keeps_place() {
+        let mut j = Journal::default();
+        let raw = vec!["".into(), "Final page.".into()];
+        let a = parse(&raw, &j);
+        j.at = 1;
+        j.ocr.insert(0, "Word. Word.".into());
+        let b = parse(&raw, &j);
+        remap(&mut j, &a, &b);
+        assert_eq!(j.at, 2)
+    }
+}
