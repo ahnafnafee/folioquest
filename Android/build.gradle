@@ -7,8 +7,8 @@ android {
         applicationId "app.folioquest.reader"
         minSdk 35
         targetSdk 36
-        versionCode 1
-        versionName "0.1"
+        versionCode = (project.findProperty("folioCode") ?: "1").toInteger()
+        versionName = (project.findProperty("folioVersion") ?: "0.1")
     }
     sourceSets.main {
         manifest.srcFile "AndroidManifest.xml"

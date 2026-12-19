@@ -1,20 +1,202 @@
-name: Windows portable app
-on: [workflow_dispatch, push]
+name: Build and release
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: folioquest-${{ github.ref }}
+  queue: max
+
 jobs:
-  build:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      code: ${{ steps.plan.outputs.code }}
+      previous: ${{ steps.plan.outputs.previous }}
+      current: ${{ steps.plan.outputs.current }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        run: python3 .github/version.py
+
+  windows:
+    needs: plan
     runs-on: windows-2022
     timeout-minutes: 100
     steps:
-      - uses: actions/checkout@v4
-      - name: Use stable Rust with MSVC
-        run: rustup default stable-x86_64-pc-windows-msvc
-      - name: Compile, test and package
-        shell: pwsh
-        run: ./tools/Build.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          name: FolioQuest-Windows-x64
-          path: dist/FolioQuest-Windows-x64.zip
+          persist-credentials: false
+      - run: rustup default stable-x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Stamp the tested workspace and build the portable reader
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          $old = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          foreach ($file in 'Cargo.toml','Cargo.lock') {
+            $text = Get-Content $file -Raw
+            $pattern = '(?m)(^name = "folio-quest"\r?\nversion = ")' + [regex]::Escape($old) + '"'
+            if ($text -notmatch $pattern) { throw "Missing package version in $file" }
+            [IO.File]::WriteAllText((Resolve-Path $file).Path, ($text -replace $pattern, ('${1}' + $env:VERSION + '"')))
+          }
+          ./tools/Build.ps1
+      - name: Verify portable contents
+        shell: pwsh
+        run: |
+          $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path dist/folioquest-windows-x64.zip).Path)
+          try {
+            foreach ($file in 'FolioQuest.exe','pdfium.dll','Phone Library/library.py') {
+              if (!($zip.Entries | Where-Object { $_.FullName.Replace('\','/') -eq "FolioQuest/$file" -and $_.Length -gt 0 })) {
+                throw "Missing $file"
+              }
+            }
+          } finally { $zip.Dispose() }
+      - name: Build and smoke-test the per-user installer
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /V2 "/DVERSION=$env:VERSION" tools\FolioQuest.nsi
+          if ($LASTEXITCODE) { throw "NSIS failed" }
+          $setup = Start-Process dist\folioquest-windows-x64-setup.exe -ArgumentList '/S' -PassThru -Wait
+          if ($setup.ExitCode) { throw "Installation failed" }
+          $root = "$env:LOCALAPPDATA\Programs\FolioQuest"
+          Get-ChildItem dist\FolioQuest -Recurse -File | ForEach-Object {
+            $name = [IO.Path]::GetRelativePath((Resolve-Path dist\FolioQuest).Path, $_.FullName)
+            if ((Get-FileHash $_.FullName).Hash -ne (Get-FileHash (Join-Path $root $name)).Hash) {
+              throw "Installed file differs: $name"
+            }
+          }
+          $shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'FolioQuest.lnk'
+          if (!(Test-Path $shortcut)) { throw "Missing desktop shortcut" }
+          $remove = Start-Process "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($remove.ExitCode -or (Test-Path "$root\FolioQuest.exe") -or (Test-Path $shortcut)) {
+            throw "Uninstall failed"
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: folioquest-windows-x64
+          path: |
+            dist/folioquest-windows-x64.zip
+            dist/folioquest-windows-x64-setup.exe
           if-no-files-found: error
+          overwrite: true
+
+  android:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: Android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Install Android SDK and test reader logic
+        run: |
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          jar="$ANDROID_HOME/platforms/android-36/android.jar"
+          mkdir -p build/check
+          javac -encoding UTF-8 -d build/check -cp "$jar" src/{Library,Passages,Figures,Model,Palette,RecentPapers}.java tests/{Pairing,Passages,Figures,Model,Palette,History}Test.java
+          for suite in Pairing Passages Figures Model Palette History; do
+            java -cp "build/check:$jar" "app.folioquest.reader.${suite}Test"
+          done
+      - name: Build unsigned APK
+        run: ./gradlew --no-daemon assembleRelease -PfolioVersion=${{ needs.plan.outputs.version }} -PfolioCode=${{ needs.plan.outputs.code }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Android-unsigned
+          path: Android/build/outputs/apk/release/*-unsigned.apk
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'ahnafnafee/folioquest' && needs.plan.outputs.current == 'false'
+    needs: [plan, windows, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: v${{ needs.plan.outputs.version }}
+      PREVIOUS: ${{ needs.plan.outputs.previous }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: folioquest-windows-x64
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: Android-unsigned
+          path: unsigned
+      - run: sdkmanager 'build-tools;36.0.0'
+      - name: Sign APK and verify the pinned certificate
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          STORE_PASS: ${{ secrets.ANDROID_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          store="$RUNNER_TEMP/release.p12"
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$KEYSTORE" | tr -d '\r\n' | base64 -d > "$store"
+          export STORE_PASS="$(printf '%s' "$STORE_PASS" | tr -d '\r\n')"
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          apk=dist/folioquest-android-universal.apk
+          if unzip -Z1 unsigned/*-unsigned.apk | grep '^lib/'; then
+            echo "Native libraries added. Check universal ABI coverage before publishing."
+            exit 1
+          fi
+          "$signer" sign --ks "$store" --ks-key-alias folioquest --ks-pass env:STORE_PASS --out "$apk" unsigned/*-unsigned.apk
+          "$signer" verify --print-certs "$apk" > "$RUNNER_TEMP/cert"
+          grep -Fix 'Signer #1 certificate SHA-256 digest: 918e7ac12cfbde1d62a8cccf870c9e5fcaabd6a194d0e9475c38cdd516c0d16e' "$RUNNER_TEMP/cert"
+          cd dist
+          sha256sum folioquest-windows-x64.zip folioquest-windows-x64-setup.exe folioquest-android-universal.apk > SHA256SUMS
+      - name: Attest all three downloads
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: |
+            dist/folioquest-windows-x64.zip
+            dist/folioquest-windows-x64-setup.exe
+            dist/folioquest-android-universal.apk
+      - name: Publish the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cp "$BUNDLE" dist/provenance.sigstore.json
+          notes="$RUNNER_TEMP/notes.md"
+          echo 'On Windows x64, run Setup to install for your account or extract the portable ZIP. Windows binaries are unsigned. On Android 15 or newer, install the signed universal APK.' > "$notes"
+          if [[ -z "$PREVIOUS" ]]; then
+            printf '\n## Highlights\n\n- Read PDFs offline and resume recent papers.\n- Select words to explain, add a question and choose the context.\n- Choose from 13 themes with matching app icons.\n' >> "$notes"
+          fi
+          args=()
+          if [[ -n "$PREVIOUS" ]]; then args+=(--notes-start-tag "$PREVIOUS"); fi
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "folioquest $TAG" --notes-file "$notes" --generate-notes "${args[@]}" --latest \
+            dist/folioquest-windows-x64.zip dist/folioquest-windows-x64-setup.exe dist/folioquest-android-universal.apk dist/SHA256SUMS dist/provenance.sigstore.json

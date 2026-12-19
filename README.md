@@ -7,8 +7,9 @@
 **Read a paper one idea at a time.**<br>
 Follow a passage, inspect its figures, and pick up where you left off. Read local PDFs offline on Windows and Android.
 
-[![Windows x64][windows-badge]](#windows)
-[![Android 15+][android-badge]](#android)
+[![Windows installer][windows-badge]](https://github.com/ahnafnafee/folioquest/releases/latest/download/folioquest-windows-x64-setup.exe)
+[![Portable ZIP][portable-badge]](https://github.com/ahnafnafee/folioquest/releases/latest/download/folioquest-windows-x64.zip)
+[![Android 15+][android-badge]](https://github.com/ahnafnafee/folioquest/releases/latest/download/folioquest-android-universal.apk)
 
 [Quick Start](#quick-start) · [Phone library](#phone-library) · [Supported platforms](#supported-platforms) · [Features](#features) · [Screenshots](docs/user-guide.md#screenshots) · [Contributing](#contributing)
 
@@ -28,13 +29,13 @@ Follow a passage, inspect its figures, and pick up where you left off. Read loca
 
 **Windows x64**
 
-Download the artifact from a successful [Windows build][ci-link]. Extract the portable ZIP and keep `FolioQuest.exe` beside `pdfium.dll`. Open a PDF and press **Right** to advance or **H** to see the surrounding context.
+Run the [installer](https://github.com/ahnafnafee/folioquest/releases/latest/download/folioquest-windows-x64-setup.exe) to add Start menu and desktop shortcuts for your account. For a portable copy, download the [portable ZIP](https://github.com/ahnafnafee/folioquest/releases/latest/download/folioquest-windows-x64.zip). Extract it and keep `FolioQuest.exe` beside `pdfium.dll`. Open a PDF and press **Right** to advance or **H** to see the surrounding context.
 
 To build locally, install [Rust for Windows MSVC](https://rustup.rs/) and [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with Desktop development with C++ and a Windows SDK containing `fxc.exe`.
 
 ```powershell
-git clone https://github.com/ahnafnafee/FolioQuest.git
-cd FolioQuest
+git clone https://github.com/ahnafnafee/folioquest.git
+cd folioquest
 .\Build.cmd
 ```
 
@@ -42,14 +43,16 @@ cd FolioQuest
 
 **Android 15 or newer**
 
-From the same checkout, use JDK 17 and Android SDK 36 to build the debug APK.
+Install the [signed universal APK](https://github.com/ahnafnafee/folioquest/releases/latest/download/folioquest-android-universal.apk). Tap **Open a PDF** to read a local file. Choose **Recent papers** to pick up where you stopped.
+
+For development, use JDK 17 and Android SDK 36 to build the debug APK from the same checkout.
 
 ```powershell
 cd Android
 .\gradlew.bat assembleDebug
 ```
 
-Install `build/outputs/apk/debug/FolioQuest-debug.apk` on your phone. Tap **Open a PDF** to read a local file. Use **More** when you want help with a passage.
+The debug APK uses a different signing key. Switching from debug to release requires uninstalling the debug app, which clears its local copies and progress. Keep your original PDFs.
 
 <a id="phone-library"></a>
 
@@ -73,6 +76,8 @@ Choose a folder in the Windows library. Open **Phone Library → Start Library.c
 ## ✨ Features
 
 - [Focus mode](docs/user-guide.md#focus-mode) keeps one passage in view. Recall stays optional.
+- [Explain selection](docs/user-guide.md#explain-selection) lets you highlight just the words you want help with and add a question.
+- [Resume a paper](docs/user-guide.md#resume-a-paper) from your local history without changing the original PDF.
 - [Explanations](docs/user-guide.md#optional-explanations) can start with one sentence or use earlier passages or the entire paper. Choose a model and review the context before sending.
 - [Reading preferences](docs/user-guide.md#first-reading-session) include 13 themes, high-contrast options, adjustable text size and separate typography for page counters.
 - [Keyboard shortcuts](docs/user-guide.md#shortcuts) let you reread a passage, follow a reference and get back to your place.
@@ -83,21 +88,24 @@ Choose a folder in the Windows library. Open **Phone Library → Start Library.c
 
 ## Contributing
 
+Each push or merge to `main` builds both readers. After the tests pass, the [release workflow][ci-link] publishes the [downloads](https://github.com/ahnafnafee/folioquest/releases/latest), SHA-256 checksums and build provenance. Pull requests run the builds without publishing.
+
 For a reading or layout issue, include your platform, reading mode, theme, and the steps that led to it. A small synthetic PDF or a cropped screenshot helps reproduce the problem. Keep private papers, credentials and pairing codes out of reports.
 
-[Browse open issues](https://github.com/ahnafnafee/FolioQuest/issues) · [Build and test notes](CHECKS.md) · [Reader walkthrough](UX-CHECKS.md)
+[Browse open issues](https://github.com/ahnafnafee/folioquest/issues) · [Build and test notes](CHECKS.md) · [Reader walkthrough](UX-CHECKS.md)
 
 ### Top contributors
 
-[![Top contributors](https://contrib.rocks/image?repo=ahnafnafee/FolioQuest&max=8&columns=8)](https://github.com/ahnafnafee/FolioQuest/graphs/contributors)
+[![Top contributors](https://contrib.rocks/image?repo=ahnafnafee/folioquest&max=8&columns=8)](https://github.com/ahnafnafee/folioquest/graphs/contributors)
 
-[See all contributors on GitHub](https://github.com/ahnafnafee/FolioQuest/graphs/contributors)
+[See all contributors on GitHub](https://github.com/ahnafnafee/folioquest/graphs/contributors)
 
 [Star on GitHub][stars-link] · [Back to top](#readme-top)
 
-[windows-badge]: https://img.shields.io/badge/Windows-x64-21523C?style=for-the-badge
+[windows-badge]: https://img.shields.io/badge/Windows-Setup-21523C?style=for-the-badge
+[portable-badge]: https://img.shields.io/badge/Windows-Portable-21523C?style=for-the-badge
 [android-badge]: https://img.shields.io/badge/Android-15%2B-27221F?logo=android&logoColor=white&style=for-the-badge
-[ci-shield]: https://img.shields.io/github/actions/workflow/status/ahnafnafee/FolioQuest/windows.yml?branch=main&label=Windows&style=flat-square
-[ci-link]: https://github.com/ahnafnafee/FolioQuest/actions/workflows/windows.yml
-[stars-shield]: https://img.shields.io/github/stars/ahnafnafee/FolioQuest?style=flat-square
-[stars-link]: https://github.com/ahnafnafee/FolioQuest/stargazers
+[ci-shield]: https://img.shields.io/github/actions/workflow/status/ahnafnafee/folioquest/windows.yml?branch=main&label=Windows&style=flat-square
+[ci-link]: https://github.com/ahnafnafee/folioquest/actions/workflows/windows.yml
+[stars-shield]: https://img.shields.io/github/stars/ahnafnafee/folioquest?style=flat-square
+[stars-link]: https://github.com/ahnafnafee/folioquest/stargazers

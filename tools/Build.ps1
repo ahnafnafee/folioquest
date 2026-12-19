@@ -54,6 +54,6 @@ $phone = Join-Path $dest 'Phone Library'
 New-Item -Path $phone -ItemType Directory -Force | Out-Null
 Copy-Item -LiteralPath 'bridge/library.py','bridge/opentunnel.mjs','bridge/Start Library.cmd','bridge/Stop Library.cmd','bridge/Start OpenTunnel.cmd','bridge/README.md' -Destination $phone -Force
 Copy-Item Android/README.md (Join-Path $phone 'Android.md') -Force
-Compress-Archive -Path $dest -DestinationPath 'dist\FolioQuest-Windows-x64.zip' -Force
+Compress-Archive -Path $dest -DestinationPath 'dist\folioquest-windows-x64.zip' -Force
 Write-Host "Ready. $dest\FolioQuest.exe"
 if ($Launch) { Start-Process -FilePath "$dest\FolioQuest.exe" }
