@@ -256,9 +256,17 @@ pub fn outline_heading(s: &str) -> bool {
 // from the typeset PDF instead of assigning them guessed Unicode values.
 impl Passage {
     pub fn printed(&self) -> bool {
-        self.blank || needs_original(&self.text)
+        self.blank || needs_original(&self.text) || flattened_formula(&self.text)
     }
 }
+// Text layers often reorder limits, radicals and fractions. A native
+// operator without TeX markup is a cue to preserve the printed layout.
+fn flattened_formula(text: &str) -> bool {
+    text.contains('=')
+        && text.contains(['∫', '∬', '∭', '∮', '∑', '∏', '√', '∂', '∇'])
+        && !text.contains(['\\', '$'])
+}
+
 pub fn needs_original(text: &str) -> bool {
     text.chars().any(|c| {
         matches!(c, '\u{fffd}' | '\u{ff00}' | '\u{e000}'..='\u{f8ff}')
@@ -543,6 +551,10 @@ mod tests {
     }
     #[test]
     fn source_shortcut_marks_damaged_text_only() {
+        assert!(flattened_formula("I(l) = 1 |l| ∑ci I(ci)"));
+        assert!(flattened_formula("L = ∫ 1 0 |p′(t)| dt"));
+        assert!(!flattened_formula(r"\(L = ∫_0^1 x\,dx\)"));
+        assert!(!flattened_formula("The √ symbol denotes a root."));
         assert!(needs_original("a � b"));
         assert!(needs_original("x\u{e064}"));
         assert!(needs_original("n \u{1} 3"));

@@ -758,7 +758,7 @@ public final class Reader extends Activity {
         });
     }
     private boolean damagedPassage(){
-        return !passages.isEmpty()&&Passages.needsOriginal(passages.get(pos));
+        return !passages.isEmpty()&&Passages.showPrinted(passages.get(pos));
     }
     void changePassage(){
         // Reuse the text panel between passages. Rebuild the screen when

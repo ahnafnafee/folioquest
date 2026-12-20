@@ -46,10 +46,17 @@ final class Passages {
     static int adjacent(List<String> items,int pos,int direction){
         if(direction!=1&&direction!=-1)throw new IllegalArgumentException("Expected previous or next");
         int next=pos+direction;
-        if(needsOriginal(items.get(pos))){
-            while(next>=0&&next<items.size()&&needsOriginal(items.get(next)))next+=direction;
+        if(showPrinted(items.get(pos))){
+            while(next>=0&&next<items.size()&&showPrinted(items.get(next)))next+=direction;
         }
         return next;
+    }
+    static boolean showPrinted(String text){
+        if(needsOriginal(text))return true;
+        // A text layer does not record which symbols sit above an integral or sum.
+        if(text.indexOf('=')<0||text.indexOf('\\')>=0||text.indexOf('$')>=0)return false;
+        for(int i=0;i<text.length();i++)if("∫∬∭∮∑∏√∂∇".indexOf(text.charAt(i))>=0)return true;
+        return false;
     }
     static boolean needsOriginal(String text){
         for(int i=0;i<text.length();i++){

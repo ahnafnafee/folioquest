@@ -9,6 +9,8 @@ public class PassagesTest {
         check("Title\r\nAbstract. Exercise games\r\ncan be fun. Why?", "Title","Abstract","Exercise games can be fun.","Why?");
         check("ABSTRACT—A test.","Abstract","A test.");
         check("  \n");
+        if(!Passages.showPrinted("L = ∫ 1 0 v(t) dt")||Passages.showPrinted("\\(L = ∫_0^1 v(t)dt\\)")||
+           Passages.showPrinted("The √ symbol denotes a root."))throw new AssertionError("Printed equations");
         String prose="The first group cycled faster.";
         if(!Passages.parsePage("1\n"+prose,1).equals(Arrays.asList(prose)))throw new AssertionError();
         if(!Passages.parsePage(prose+"\r\n2\n",2).equals(Arrays.asList(prose)))throw new AssertionError();
