@@ -24,7 +24,7 @@ Run `python -B -m unittest -v` from the bridge folder. Tests use temporary files
 
 ## Optional OpenTunnel pairing
 
-Double-click **Start OpenTunnel.cmd** for a session without Tailscale. Review the selected directory and confirm before sharing. The bridge creates a public HTTPS route with a random name, bound to a new loopback-only port on the PC. Click **Show QR and code** and pair the phone. Anyone with the pairing code can list and download these PDFs while the window remains open. Do not put the code in a browser or share it publicly.
+Choose **Library → OpenTunnel** in FolioQuest or double-click **Start OpenTunnel.cmd** for a session without Tailscale. Review the selected directory and confirm before sharing. The bridge creates a public HTTPS route with a random name, bound to a new loopback-only port on the PC. Click **Show QR and code** and pair the phone. Anyone with the pairing code can list and download these PDFs while the window remains open. Do not put the code in a browser or share it publicly.
 
 Close the window to disconnect its route and stop serving. Each launch requires a new pairing code. The local SDK profile named folioquest can retain its tunnel identity between launches. Only the route and access token are session-specific. **Stop Library.cmd** stops both modes, including any other active FolioQuest bridge window for this Windows user.
 

@@ -121,6 +121,9 @@ class BridgeTest(unittest.TestCase):
     def test_routes(self):
         url = "https://fq-" + "a"*24 + ".demo.opentunnel.xyz"
         self.assertEqual(lib.route_url(url), url)
+        for label in ("-demo", "demo-", "x" * 64):
+            with self.assertRaises(ValueError):
+                lib.route_url(url.replace(".demo.", f".{label}."))
         for value in (url.replace("https", "http"), url + ".invalid", url + "/extra"):
             with self.assertRaises(ValueError):
                 lib.route_url(value)

@@ -2,7 +2,9 @@
 
 [Project overview](../README.md) · [Android](../Android/README.md) · [Phone library](../bridge/README.md)
 
-FolioQuest presents a research paper one passage at a time. The Windows reader uses Rust, GPUI and PDFium. The Android reader uses Android's built-in PDF renderer. Both can read local files offline.
+FolioQuest presents a research paper one passage at a time. The Windows reader uses Rust, Rune and PDFium. The Android reader uses Android's built-in PDF renderer. Both can read local files offline.
+
+To pair a phone, open **Library → OpenTunnel** on Windows. Check the folder and confirm sharing. Choose **Show QR and code**, then open **PC library** on Android to pair. Anyone with the session code can browse and download your PDFs while sharing is active. Close the phone library window to stop. See the Phone Library README for the Python and Node.js setup.
 
 **Android 15 and newer**  Install the APK and choose **Open a PDF** to read a document from your phone. To browse the PC library, launch **Start Library.cmd** in the **Phone Library** folder on the PC, then pair using **PC library** on the phone. Reading positions are independent on each device. Open **More** for optional **Recall** or **Explain**. To use **Ask**, configure an OpenAI-compatible provider and model on the phone. The API key lasts for the session. See Android/README.md in the source tree or Phone Library/Android.md in the portable archive for setup.
 
@@ -56,11 +58,11 @@ The default scope includes the current passage. Previous 3 adds up to three prec
 ## Build on Windows
 
 1. Extract the entire archive to a short local path, for example `C:\FolioQuest`. Do not run scripts inside the ZIP.
-2. Install [Visual Studio Build Tools 2022](https://visualstudio.microsoft.com/downloads/) with **Desktop development with C++**, the MSVC x64 tools and a Windows SDK containing x64 `fxc.exe`. Install [stable Rust for Windows MSVC](https://rustup.rs/) with the default x64 host. Use a recent stable toolchain with Rust 2024 support. If Rust is already installed, run `rustup update stable`. Reopen the terminal after installing.
-3. Double-click `Build.cmd`. The first build needs internet access, disk space for Cargo dependencies, and time to compile GPUI. The build downloads the pinned Windows PDFium wheel from PyPI, checks its SHA-256 digest, copies the DLL and notices, generates a Cargo lockfile if missing, runs native tests, and builds the application. If PowerShell script execution is restricted, use the workflow below or an approved development environment.
+2. Install [Visual Studio Build Tools 2022](https://visualstudio.microsoft.com/downloads/) with **Desktop development with C++**, the MSVC x64 tools and a Windows SDK. Install [rustup for Windows MSVC](https://rustup.rs/) and Git. The repository selects Rust 1.99.1. Reopen the terminal after installing.
+3. Double-click `Build.cmd`. The first build needs internet access, disk space for Cargo dependencies, and time to compile Rune. The build downloads the pinned Windows PDFium wheel from PyPI, checks its SHA-256 digest, copies the DLL and notices, checks the supplied Cargo lockfile, runs native tests, and builds the application. If PowerShell script execution is restricted, use the workflow below or an approved development environment.
 4. After a successful build, launch `dist\FolioQuest\FolioQuest.exe`. Keep the DLL beside the executable. The folder is portable. The build also writes `dist\folioquest-windows-x64.zip`.
 
-For a terminal build use `powershell.exe -NoProfile -File .\tools\Build.ps1`. The script stops on build or test failure. If necessary set `GPUI_FXC_PATH` to your installed x64 Windows SDK shader compiler. Keep the supplied Cargo.lock for repeat builds.
+For a terminal build use `powershell.exe -NoProfile -File .\tools\Build.ps1`. The script stops on build or test failure. Keep the supplied Cargo.lock for repeat builds.
 
 ### Alternative Windows build
 

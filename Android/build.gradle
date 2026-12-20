@@ -25,3 +25,39 @@ tasks.register('copyIdentity', Copy) {
     into layout.buildDirectory.dir('generated/identity')
 }
 tasks.named('preBuild').configure { dependsOn 'copyIdentity' }
+
+// One APK contains both the Pixel and emulator variants of the same Rune host.
+def ndkRevision = "29.0.13599879"
+def runeRoot = file('rune')
+def cargoOut = file('../target/android-rune')
+def sdk = androidComponents.sdkComponents.sdkDirectory
+def abis = ['aarch64-linux-android':'arm64-v8a', 'x86_64-linux-android':'x86_64']
+def os = System.getProperty("os.name").toLowerCase()
+def host = os.contains("windows") ? "windows-x86_64" : os.contains("mac") ? "darwin-x86_64" : "linux-x86_64"
+
+['debug','release'].each { profile ->
+    def dest = layout.buildDirectory.dir("generated/rune/$profile")
+    def compile = tasks.register("compileRune${profile.capitalize()}", Exec) {
+        inputs.files(fileTree(runeRoot) { include 'src/**','Cargo.toml','Cargo.lock' })
+        outputs.files(abis.keySet().collect { triple -> new File(cargoOut, "$triple/$profile/libfolioquest_android.so") })
+        workingDir runeRoot
+        commandLine 'cargo','+1.99.1','build','--locked','--target-dir',cargoOut
+        if (profile == 'release') args '--release'
+        if (gradle.startParameter.offline) args '--offline'
+        abis.each { triple, abi ->
+            args '--target',triple
+            def linker = "${triple}35-clang" + (host.startsWith('windows') ? '.cmd' : '')
+            def bin = sdk.get().file("ndk/$ndkRevision/toolchains/llvm/prebuilt/$host/bin/$linker").asFile
+            environment "CARGO_TARGET_${triple.toUpperCase(Locale.ROOT).replace('-','_')}_LINKER",bin.absolutePath
+        }
+    }
+    def bundle = tasks.register("copyRune${profile.capitalize()}", Sync) {
+        dependsOn compile
+        abis.each { triple, abi ->
+            from(new File(cargoOut,"$triple/$profile/libfolioquest_android.so")) { into abi }
+        }
+        into dest
+    }
+    android.sourceSets[profile].jniLibs.srcDir(dest.get().asFile)
+    tasks.matching { it.name == "pre${profile.capitalize()}Build" }.configureEach { dependsOn bundle }
+}

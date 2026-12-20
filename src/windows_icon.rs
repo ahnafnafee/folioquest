@@ -1,5 +1,4 @@
 use anyhow::{Result, ensure};
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use resvg::{tiny_skia, usvg};
 use std::{
     fs,
@@ -16,12 +15,12 @@ use windows::{
             WindowsAndMessaging::*,
         },
     },
-    core::{GUID, HSTRING, Interface},
+    core::{GUID, HSTRING, Interface, PCWSTR, w},
 };
 
 fn logo(theme: usize) -> Result<usvg::Tree> {
     Ok(usvg::Tree::from_str(
-        &crate::view::logo_svg(theme, false),
+        &crate::icons::logo_svg(theme),
         &usvg::Options::default(),
     )?)
 }
@@ -76,26 +75,50 @@ impl Drop for OwnedIcon {
 
 #[derive(Default)]
 pub struct WindowIcon {
-    applied: Option<(usize, u32)>,
+    applied: Option<(HWND, usize, u32)>,
     handles: Option<[OwnedIcon; 2]>,
     worker: Option<async_channel::Sender<usize>>,
 }
+
+fn belongs_to_reader(hwnd: HWND) -> bool {
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        pid == std::process::id() && GetWindow(hwnd, GW_OWNER).is_err()
+    }
+}
+
+// Rune creates a top-level RuneWindow before its first visible frame. Avoid
+// relying on the foreground window, which may belong to another application.
+fn main_window() -> Option<HWND> {
+    let mut after = None;
+    while let Ok(hwnd) = unsafe { FindWindowExW(None, after, w!("RuneWindow"), PCWSTR::null()) } {
+        if belongs_to_reader(hwnd) {
+            return Some(hwnd);
+        }
+        after = Some(hwnd);
+    }
+    None
+}
+
 impl WindowIcon {
-    pub fn sync(&mut self, window: &gpui::Window, theme: usize) {
-        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+    pub fn sync(&mut self, theme: usize) {
+        let Some(hwnd) = self
+            .applied
+            .map(|s| s.0)
+            .filter(|&hwnd| belongs_to_reader(hwnd))
+            .or_else(main_window)
+        else {
             return;
         };
-        let RawWindowHandle::Win32(raw) = handle.as_raw() else {
-            return;
-        };
-        let hwnd = HWND(raw.hwnd.get() as *mut _);
         let dpi = unsafe { GetDpiForWindow(hwnd) };
-        if self.applied == Some((theme, dpi)) {
+        if dpi == 0 || self.applied == Some((hwnd, theme, dpi)) {
             return;
         }
-        let theme_changed = self.applied.map(|s| s.0) != Some(theme);
-        self.applied = Some((theme, dpi));
-        let _ = self.install(hwnd, theme, dpi);
+        let theme_changed = self.applied.map(|s| s.1) != Some(theme);
+        if self.install(hwnd, theme, dpi).is_ok() {
+            self.applied = Some((hwnd, theme, dpi));
+        }
         if theme_changed {
             let sender = self.worker.get_or_insert_with(|| {
                 let (tx, rx) = async_channel::bounded(1);
@@ -116,7 +139,7 @@ impl WindowIcon {
         let metrics = |kind| unsafe { GetSystemMetricsForDpi(kind, dpi) };
         let small = OwnedIcon::new(&tree, metrics(SM_CXSMICON))?;
         let big = OwnedIcon::new(&tree, metrics(SM_CXICON))?;
-        // Send synchronously on GPUI's UI thread. Release only handles we created,
+        // Send synchronously on the UI thread. Release only handles we created,
         // after both sizes have been replaced, never the shared class icons.
         for (kind, icon) in [(ICON_SMALL, &small), (ICON_BIG, &big)] {
             unsafe {
@@ -193,7 +216,7 @@ fn update_link(path: &Path, exe: &Path, cache: &Path, theme: usize) -> Result<bo
     if !value(&buf).eq_ignore_ascii_case(&exe.to_string_lossy()) {
         return Ok(false);
     }
-    let svg = crate::view::logo_svg(theme, false);
+    let svg = crate::icons::logo_svg(theme);
     let dest = cache.join(format!(
         "FolioQuest-{}.ico",
         &blake3::hash(svg.as_bytes()).to_hex()[..16]
@@ -227,9 +250,8 @@ mod tests {
     use super::*;
     #[test]
     fn hidden_window_tracks_theme_and_dpi() -> Result<()> {
-        use windows::core::w;
         // A private, never-shown HWND exercises the same synchronous icon
-        // messages as GPUI without touching the user's desktop or shortcuts.
+        // messages as Rune without touching the user's desktop or shortcuts.
         let hwnd = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),

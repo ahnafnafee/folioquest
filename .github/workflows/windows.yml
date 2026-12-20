@@ -37,7 +37,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: rustup default stable-x86_64-pc-windows-msvc
+      - name: Install Rust for the Rune desktop reader
+        run: rustup toolchain install 1.99.1-x86_64-pc-windows-msvc --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -59,7 +60,7 @@ jobs:
         run: |
           $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path dist/folioquest-windows-x64.zip).Path)
           try {
-            foreach ($file in 'FolioQuest.exe','pdfium.dll','Phone Library/library.py','LICENSE.txt') {
+            foreach ($file in 'FolioQuest.exe','pdfium.dll','Phone Library/library.py','Phone Library/opentunnel.mjs','Phone Library/Start OpenTunnel.cmd','LICENSE.txt') {
               if (!($zip.Entries | Where-Object { $_.FullName.Replace('\','/') -eq "FolioQuest/$file" -and $_.Length -gt 0 })) {
                 throw "Missing $file"
               }
@@ -99,7 +100,7 @@ jobs:
   android:
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     defaults:
       run:
         working-directory: Android
@@ -112,11 +113,19 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - name: Check Android SDK and test reader logic
+      - name: Install Rust and both Android targets
+        run: rustup toolchain install 1.99.1 --profile minimal --target aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: Android/rune -> ../../target/android-rune
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test Rune layouts on the host
+        run: cargo +1.99.1 test --locked --manifest-path rune/Cargo.toml --target-dir ../target/android-rune
+      - name: Check Android SDK, NDK and reader logic
         run: |
           jar="$ANDROID_HOME/platforms/android-36/android.jar"
-          if [[ ! -f "$jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          if [[ ! -f "$jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" || ! -d "$ANDROID_HOME/ndk/29.0.13599879" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;29.0.13599879'
           fi
           python3 tests/launcher.py
           mkdir -p build/check
@@ -128,6 +137,22 @@ jobs:
         run: |
           ./gradlew --no-daemon assembleRelease -PfolioVersion=${{ needs.plan.outputs.version }} -PfolioCode=${{ needs.plan.outputs.code }}
           unzip -p build/outputs/apk/release/*-unsigned.apk assets/LICENSE.txt | cmp - ../LICENSE
+      - name: Verify both native Rune builds in the APK
+        run: |
+          python3 - build/outputs/apk/release/*-unsigned.apk <<'PY'
+          import sys, zipfile
+          _, apk = sys.argv
+          with zipfile.ZipFile(apk) as archive:
+              for abi, machine in (("arm64-v8a", 183), ("x86_64", 62)):
+                  name = f"lib/{abi}/libfolioquest_android.so"
+                  if archive.namelist().count(name) != 1:
+                      raise SystemExit(f"Expected one copy of {name}")
+                  header = archive.read(name)[:20]
+                  # ELF64 little-endian shared object, e_machine matches the APK directory.
+                  if header[:6] != b"\x7fELF\x02\x01" or header[16:20] != bytes((3, 0, machine, 0)):
+                      raise SystemExit(f"Invalid shared library for {abi}")
+                  print(f"Verified {name}")
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Android-unsigned
@@ -176,12 +201,11 @@ jobs:
           export STORE_PASS="$(printf '%s' "$STORE_PASS" | tr -d '\r\n')"
           signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           apk=dist/folioquest-android-universal.apk
-          if unzip -Z1 unsigned/*-unsigned.apk | grep '^lib/'; then
-            echo "Native libraries added. Check universal ABI coverage before publishing."
-            exit 1
-          fi
           "$signer" sign --ks "$store" --ks-key-alias folioquest --ks-pass env:STORE_PASS --out "$apk" unsigned/*-unsigned.apk
           "$signer" verify --print-certs "$apk" > "$RUNNER_TEMP/cert"
+          for abi in arm64-v8a x86_64; do
+            unzip -t "$apk" "lib/$abi/libfolioquest_android.so"
+          done
           grep -Fix 'Signer #1 certificate SHA-256 digest: 918e7ac12cfbde1d62a8cccf870c9e5fcaabd6a194d0e9475c38cdd516c0d16e' "$RUNNER_TEMP/cert"
           cd dist
           sha256sum folioquest-windows-x64.zip folioquest-windows-x64-setup.exe folioquest-android-universal.apk > SHA256SUMS

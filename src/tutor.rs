@@ -1,5 +1,14 @@
 use crate::{Panel, Reader, explain::*, providers};
-use gpui::Context;
+use rune::Tx;
+use std::time::Duration;
+
+pub(crate) struct Pending {
+    generation: u64,
+    results: async_channel::Receiver<anyhow::Result<Reply>>,
+}
+
+const POLL_INTERVAL: Duration = Duration::from_millis(60);
+
 #[derive(Clone)]
 pub enum Command {
     Selection,
@@ -95,7 +104,7 @@ fn progressive_sections_keep_the_answer_and_never_push_history() {
 }
 
 impl Reader {
-    pub fn tutor_action(&mut self, c: Command, cx: &mut Context<Self>) {
+    pub fn tutor_action(&mut self, c: Command, tx: &mut Tx) {
         use Command::*;
         let Some(book) = &self.book else { return };
         let selection = if matches!(c, Selection) {
@@ -154,7 +163,7 @@ impl Reader {
                 }
                 if self.panel == Panel::Explain {
                     if check {
-                        self.tutor_action(Task(5), cx);
+                        self.tutor_action(Task(5), tx);
                         return;
                     }
                     t.remember(cfg, false);
@@ -277,7 +286,7 @@ impl Reader {
                         .cloned()
                         .unwrap_or_else(|| q.into());
                     if !id.is_empty() {
-                        self.tutor_action(Model(id), cx)
+                        self.tutor_action(Model(id), tx)
                     }
                     return;
                 }
@@ -366,6 +375,7 @@ impl Reader {
                 return;
             }
             Cancel => {
+                self.tutor_pending = None;
                 t.cancel.take();
                 t.generation += 1;
                 return;
@@ -408,46 +418,61 @@ impl Reader {
                 let generation = t.generation;
                 let (stop, rx) = async_channel::bounded(1);
                 t.cancel = Some(stop);
-                let (tx, results) = async_channel::bounded(1);
+                let (send, results) = async_channel::bounded(1);
                 std::thread::spawn(move || {
                     let result = if let Some(path) = image_path {
                         crate::explain::run_image(cfg, prompt, rx, &path)
                     } else {
                         crate::explain::run(cfg, prompt, rx)
                     };
-                    let _ = tx.send_blocking(result);
+                    let _ = send.send_blocking(result);
                 });
-                cx.spawn(async move |this, cx| {
-                    let result = results
-                        .recv()
-                        .await
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("Provider worker stopped.")));
-                    let _ = this.update(cx, |r, cx| {
-                        let t = &mut r.tutor;
-                        if t.generation != generation {
-                            return;
-                        }
-                        t.cancel = None;
-                        match result {
-                            Ok(Reply::Models(names)) => {
-                                t.models.extend(names);
-                                t.models.sort();
-                                t.models.dedup();
-                            }
-                            Ok(Reply::Text(text)) => {
-                                // A failed or cancelled retry must leave the current step intact.
-                                t.remember(&r.s.explainer, false);
-                                t.set_options(false);
-                                t.answer = text;
-                            }
-                            Err(e) => t.error = e.to_string(),
-                        }
-                        cx.notify()
-                    });
-                })
-                .detach();
-                return;
+                self.tutor_pending = Some(Pending {
+                    generation,
+                    results,
+                });
+                tx.wake_after(POLL_INTERVAL);
             }
         }
+    }
+
+    pub(crate) fn poll_tutor(&mut self, tx: &mut Tx) -> bool {
+        let Some(pending) = &self.tutor_pending else {
+            return false;
+        };
+        let t = &mut self.tutor;
+        if t.generation != pending.generation || t.cancel.is_none() {
+            self.tutor_pending = None;
+            return false;
+        }
+        let result = match pending.results.try_recv() {
+            Ok(result) => result,
+            Err(async_channel::TryRecvError::Empty) => {
+                tx.wake_after(POLL_INTERVAL);
+                return false;
+            }
+            Err(async_channel::TryRecvError::Closed) => {
+                Err(anyhow::anyhow!("Provider worker stopped."))
+            }
+        };
+        self.tutor_pending = None;
+        t.cancel = None;
+        match result {
+            Ok(Reply::Models(names)) => {
+                t.models.extend(names);
+                t.models.sort();
+                t.models.dedup();
+            }
+            Ok(Reply::Text(text)) => {
+                // A failed or cancelled retry must leave the current step intact.
+                t.remember(&self.s.explainer, false);
+                t.set_options(false);
+                t.answer = text;
+            }
+            Err(e) => t.error = e.to_string(),
+        }
+        // A failed selection request remounts its editor with the previous draft.
+        self.sync_field(tx);
+        true
     }
 }

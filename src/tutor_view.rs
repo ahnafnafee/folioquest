@@ -1,5 +1,6 @@
 use super::*;
 use crate::{explain::*, tutor::Command::*};
+use rune::{Cx, El, TextStyle};
 
 const TASK_CHOICES: [(&str, &str); TASKS.len()] = [
     ("Step by step", "Build from one idea to the next."),
@@ -63,7 +64,7 @@ fn readable_page_labels() {
 }
 
 impl Reader {
-    pub(super) fn tutor_view(&self, cx: &Context<Self>, width: gpui::Pixels) -> Div {
+    pub(super) fn tutor_view(&self, cx: &Cx<Self>, width: f32) -> El {
         let (_, _, _, ink, muted, accent, soft) = PALETTES[self.s.theme];
         let t = &self.tutor;
         let c = &self.s.explainer;
@@ -77,7 +78,7 @@ impl Reader {
         });
         let answer = readable_citations(&t.answer);
         let btn = |label: &str, cmd, active| self.btn(cx, label, Cmd::Tutor(cmd), active);
-        let heading = |label: &str| text(label, 27., ink);
+        let heading = |label: &str| text(label, 27., ink).font(TextStyle::new(27., 700.));
         let input = || self.edit_field(cx);
         let provider = if c.imported.is_empty() {
             PROVIDERS[c.provider]
@@ -98,20 +99,24 @@ impl Reader {
                 let quote = readable_citations(fragment.as_deref().unwrap_or(original));
                 format!("Page {page}   ·   “{}”", excerpt(&quote, 62))
             };
-            text(label, 15., muted).min_w(px(0.)).flex_1().truncate()
+            text(label, 15., muted).min_w(0.).grow(1.).truncate()
         };
         let mut b = col().w(width);
         if !t.error.is_empty() {
-            b = b.child(text(&t.error, 16., ink).bg(rgb(soft)).p_3())
+            b = b.child(text(&t.error, 16., ink).fill(rgb(soft)).padding(12.))
         }
         if t.cancel.is_some() {
-            return b
-                .child(row().child(anchor_line()))
-                .child(heading(if self.panel == Panel::Models {
+            b = b.child(row().child(anchor_line())).child(heading(
+                if self.panel == Panel::Models {
                     "Loading models"
                 } else {
                     "Waiting for an answer"
-                }))
+                },
+            ));
+            if self.panel != Panel::Models && !t.question.is_empty() {
+                b = b.child(text(&t.question, 16., ink));
+            }
+            return b
                 .child(text(provider, 15., muted))
                 .child(row().child(btn("Cancel", Cancel, false)));
         }
@@ -294,7 +299,7 @@ impl Reader {
         };
         let mut anchor = row()
             .justify_between()
-            .child(text(source_label, 15., accent).font_weight(gpui::FontWeight::SEMIBOLD));
+            .child(text(source_label, 15., accent).font(TextStyle::new(15., 600.)));
         if !t.options
             && !t.editing_selection()
             && (show_quiz || quote.chars().count() > 105 || t.fragment.is_some())
@@ -324,10 +329,13 @@ impl Reader {
             };
             b = b.child(
                 text(format!("“{snippet}”"), 16., muted)
-                    .font_family(FONTS[self.s.font])
-                    .pl_3()
-                    .border_l_2()
-                    .border_color(rgb(accent)),
+                    .font(
+                        TextStyle::new(16., 400.)
+                            .family(rune::Family::Named(FONTS[self.s.font]))
+                            .lh(24.),
+                    )
+                    .pl(12.)
+                    .border_sides([0., 0., 0., 2.], rgb(accent)),
             );
         }
         let selected = if c.model().is_empty() {
@@ -361,7 +369,7 @@ impl Reader {
                         .justify_between()
                         .child(
                             text("Your question (optional)", 16., ink)
-                                .font_weight(gpui::FontWeight::SEMIBOLD),
+                                .font(TextStyle::new(16., 600.)),
                         )
                         .child(text(TASK_CHOICES[c.task].0, 14., muted)),
                 )
@@ -403,6 +411,9 @@ impl Reader {
             }
             return b.child(actions.child(btn("Options", Options, false)));
         }
+        if !t.options && !answer.is_empty() && !t.question.is_empty() {
+            b = b.child(text(format!("You asked   ·   {}", t.question), 16., ink));
+        }
         if show_quiz {
             let parts = sections(&answer, 5);
             if parts.len() == 5 {
@@ -433,12 +444,12 @@ impl Reader {
                         ))
                     }
                     b = b
-                        .child(text("Why", 16., accent).font_weight(gpui::FontWeight::SEMIBOLD))
+                        .child(text("Why", 16., accent).font(TextStyle::new(16., 600.)))
                         .child(
                             self.passage(parts[4], ink)
-                                .bg(rgb(soft))
-                                .rounded(px(18.))
-                                .p_4(),
+                                .fill(rgb(soft))
+                                .radius(18.)
+                                .padding(16.),
                         );
                 }
                 return b;
@@ -475,7 +486,7 @@ impl Reader {
                         STEPS
                     };
                     let name = labels.get(i).copied().unwrap_or("More detail");
-                    b = b.child(row().gap_3().child(heading(name)).child(super::metadata(
+                    b = b.child(row().gap(12.).child(heading(name)).child(super::metadata(
                         format!("Step {} of {}", i + 1, parts.len()),
                         14.,
                         accent,
@@ -487,7 +498,7 @@ impl Reader {
                             muted,
                         ));
                     }
-                    b = b.child(self.passage(parts[i], ink).py_2());
+                    b = b.child(self.passage(parts[i], ink).py(8.));
                     let mut actions = row();
                     if i > 0 {
                         actions = actions.child(btn("← Previous step", Less, false))
@@ -524,9 +535,9 @@ impl Reader {
                         .child(self.passage(&g.gist, ink))
                         .child(
                             text(&g.map, 17., accent)
-                                .bg(rgb(soft))
-                                .rounded(px(18.))
-                                .p_4(),
+                                .fill(rgb(soft))
+                                .radius(18.)
+                                .padding(16.),
                         );
                 } else {
                     b = b.child(heading(TASK_CHOICES[c.task].0))
@@ -595,41 +606,41 @@ impl Reader {
         };
         b = b.child(heading("Options"));
         let tint = TINT[self.s.theme];
-        let choice = |label: &str,
-                      description: &str,
-                      command: crate::tutor::Command,
-                      active: bool| {
-            let id = self.serial.get();
-            self.serial.set(id + 1);
-            let mut mark = div()
-                .size(px(20.))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center();
-            if active {
-                mark = mark.child(super::icon("check", accent, 18.));
-            }
-            row()
-                .id(("control", id))
-                .cursor_pointer()
-                .flex_nowrap()
-                .w_full()
-                .px_2()
-                .py_2()
-                .rounded(px(10.))
-                .when(active, |s| s.bg(rgb(tint)))
-                .hover(move |s| s.bg(rgb(soft)))
-                .on_click(cx.listener(move |r, _, _, cx| r.action(Cmd::Tutor(command.clone()), cx)))
-                .child(mark)
-                .child(
-                    text(label, 15., ink)
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .w(px(158.))
-                        .flex_shrink_0(),
-                )
-                .child(text(description, 14., muted).min_w(px(0.)).flex_1())
-        };
+        let choice =
+            |label: &str, description: &str, command: crate::tutor::Command, active: bool| {
+                let mut mark = rune::el().size(20., 20.).shrink_by(0.).center();
+                if active {
+                    mark = mark.child(super::icon("check", accent, 18.));
+                }
+                let mut item = rune::row()
+                    .items_center()
+                    .gap(12.)
+                    .key(format!("tutor-choice-{label}"))
+                    .label(format!("{label}. {description}"))
+                    .checked(active)
+                    .focusable(true)
+                    .cursor(rune::Cursor::Pointer)
+                    .w_full()
+                    .min_h(48.)
+                    .padding(8.)
+                    .radius(10.)
+                    .hover_fill(rgb(soft))
+                    .on_press(move |r: &mut Reader, tx: &mut rune::Tx| {
+                        r.action(Cmd::Tutor(command.clone()), tx);
+                    })
+                    .child(mark);
+                if active {
+                    item = item.fill(rgb(tint));
+                }
+                let title = text(label, 15., ink).font(TextStyle::new(15., 600.));
+                let detail = text(description, 14., muted);
+                if width < 520. {
+                    item.child(col().gap(3.).grow(1.).min_w(0.).child(title).child(detail))
+                } else {
+                    item.child(title.w(158.).shrink_by(0.))
+                        .child(detail.min_w(0.).grow(1.))
+                }
+            };
         for (i, (name, value)) in [
             ("What do you need?", TASK_CHOICES[c.task].0),
             ("Context", scope),
@@ -643,64 +654,64 @@ impl Reader {
                 continue;
             }
             let expanded = t.section == Some(i);
-            let id = self.serial.get();
-            self.serial.set(id + 1);
-            let toggle = row()
-                .flex_nowrap()
-                .gap(px(12.))
-                .id(("control", id))
-                .cursor_pointer()
+            let toggle = rune::row()
+                .items_center()
+                .gap(12.)
+                .key(format!("tutor-option-{i}"))
+                .label(format!("{name}. {value}"))
+                .focusable(true)
+                .cursor(rune::Cursor::Pointer)
                 .w_full()
-                .px_4()
-                .py_3()
-                .rounded(px(14.))
-                .bg(rgb(if expanded { tint } else { soft }))
-                .hover(move |s| s.bg(rgb(tint)))
-                .on_click(cx.listener(move |r, _, _, cx| {
+                .min_h(48.)
+                .px(16.)
+                .py(12.)
+                .radius(14.)
+                .fill(rgb(if expanded { tint } else { soft }))
+                .hover_fill(rgb(tint))
+                .on_press(move |r: &mut Reader, tx: &mut rune::Tx| {
                     r.action(
                         Cmd::Tutor(if i == 3 { Edit("question") } else { Section(i) }),
-                        cx,
-                    )
-                }))
+                        tx,
+                    );
+                })
                 .child(
                     text(name, 16., ink)
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .flex_shrink_0(),
+                        .font(TextStyle::new(16., 600.))
+                        .shrink_by(0.),
                 )
                 .child(
                     text(if expanded { "" } else { value }, 15., muted)
-                        .min_w(px(0.))
-                        .flex_1()
+                        .min_w(0.)
+                        .grow(1.)
                         .truncate()
-                        .text_right(),
+                        .align(rune::Align::End),
                 )
                 .child(
-                    div()
-                        .size(px(20.))
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(super::icon(
-                            if i == 3 {
-                                "chevron-right"
-                            } else if expanded {
-                                "chevron-up"
-                            } else {
-                                "chevron-down"
-                            },
-                            accent,
-                            20.,
-                        )),
+                    super::icon(
+                        if i == 3 {
+                            "chevron-right"
+                        } else if expanded {
+                            "chevron-up"
+                        } else {
+                            "chevron-down"
+                        },
+                        accent,
+                        20.,
+                    )
+                    .shrink_by(0.),
                 );
-            b = b.child(toggle);
+            b = b.child(if i == 3 {
+                toggle
+            } else {
+                toggle.expanded(expanded)
+            });
             if !expanded {
                 continue;
             }
-            let mut details = col().px_3().pb_2();
+            let mut details = col().px(12.).pb(8.);
             match i {
                 0 => {
-                    let mut tasks = col().gap_1();
+                    let mut tasks = col().gap(4.);
                     for (n, (label, description)) in TASK_CHOICES.into_iter().enumerate() {
                         tasks = tasks.child(choice(label, description, Task(n), c.task == n))
                     }
@@ -721,7 +732,7 @@ impl Reader {
                     }
                 }
                 1 => {
-                    let mut scopes = col().gap_1();
+                    let mut scopes = col().gap(4.);
                     if t.selection.is_some() {
                         scopes = scopes.child(choice(
                             "Selection only",
@@ -754,18 +765,18 @@ impl Reader {
                 2 => {
                     details = details
                         .child(
-                            row()
-                                .flex_nowrap()
-                                .gap_3()
+                            rune::row()
+                                .items_center()
+                                .gap(12.)
                                 .child(btn("Change provider", Providers, false))
-                                .child(text(provider, 15., ink).min_w(px(0.)).flex_1().truncate()),
+                                .child(text(provider, 15., ink).min_w(0.).grow(1.).truncate()),
                         )
                         .child(
-                            row()
-                                .flex_nowrap()
-                                .gap_3()
+                            rune::row()
+                                .items_center()
+                                .gap(12.)
                                 .child(btn("Choose model", Models, false))
-                                .child(text(selected, 15., ink).min_w(px(0.)).flex_1().truncate()),
+                                .child(text(selected, 15., ink).min_w(0.).grow(1.).truncate()),
                         )
                         .child(row().child(btn(
                             if t.details { "Hide details" } else { "Details" },

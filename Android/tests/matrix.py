@@ -25,6 +25,9 @@ for name in ['settings.gradle','gradle.properties','build.gradle','AndroidManife
     source=source.replace('android:label="FolioQuest"','android:label="Reader QA"')
     source=source.replace('applicationId "app.folioquest.reader"',f'applicationId "{package}"').replace('.Reader"','.MatrixReader"')
     source=source.replace("'../assets'",repr((android.parent/'assets').as_posix())).replace("assets.srcDirs = [","assets.srcDirs = ['assets',")
+    for path in ('../LICENSE','rune','../target/android-rune'):
+        source=source.replace(f"file('{path}')",f"file('{(android/path).resolve().as_posix()}')")
+    source=source.replace("'../LICENSE'",repr((android.parent/'LICENSE').as_posix()))
     (project/name).write_text(source)
 reader=project/'src/Reader.java'
 launcher=project/'src/Launcher.java'

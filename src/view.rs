@@ -10,30 +10,15 @@ mod recall;
 pub(crate) use recall::{focus_neighbor, recall_group};
 #[path = "tutor_view.rs"]
 mod tutor_view;
+use crate::icons::icon;
 use crate::{Action as Cmd, Panel, Reader, model::*};
-use gpui::{AnyElement, Context, Div, KeyDownEvent, Window, div, img, prelude::*, px, rgb};
+use rune::{Color, Cx, El, TextStyle, Tx};
+#[path = "shell.rs"]
+mod shell;
 const TINT: [u32; PALETTES.len()] = [
     0xd2ebd4, 0xc8e3ff, 0xffddc6, 0x333456, 0x253e30, 0xf4e9f6, 0x391d40, 0xddf4ff, 0x142b46,
     0xffffff, 0x000000, 0xd3e7fa, 0x152e48,
 ];
-pub(crate) fn logo_svg(theme: usize, for_gpui: bool) -> String {
-    let (_, _, surface, _, _, accent, soft) = PALETTES[theme];
-    // GPUI 0.2.2 passes SVG pixels directly to its BGRA texture, unlike PNGs.
-    let bgra = |rgb: u32| if for_gpui { rgb.swap_bytes() >> 8 } else { rgb };
-    let (surface, accent, soft) = (bgra(surface), bgra(accent), bgra(soft));
-    include_str!("../assets/folioquest.svg")
-        .replace("#0c5149", &format!("#{accent:06x}"))
-        .replace("#fff9e9", &format!("#{surface:06x}"))
-        .replace("#b3e7d4", &format!("#{soft:06x}"))
-        .replace("#ffbc55", &format!("#{surface:06x}"))
-}
-pub(crate) fn theme_logo(theme: usize) -> std::sync::Arc<gpui::Image> {
-    let svg = logo_svg(theme, true);
-    std::sync::Arc::new(gpui::Image::from_bytes(
-        gpui::ImageFormat::Svg,
-        svg.into_bytes(),
-    ))
-}
 fn light_theme(theme: usize) -> bool {
     let paper = PALETTES[theme].1;
     let channel = |shift: u32| (paper >> shift) & 255;
@@ -46,8 +31,7 @@ fn wordmark(theme: usize) -> u32 {
         PALETTES[theme].5
     }
 }
-// Keep the same foreground on hover. GPUI can paint the new background
-// before it updates inherited text colors.
+// The foreground must remain legible in every interaction state.
 struct ButtonColors {
     fg: u32,
     normal: u32,
@@ -93,35 +77,25 @@ fn button_colors(theme: usize, active: bool, outlined: bool) -> ButtonColors {
 }
 
 // The landing page has its own width independent of the passage measure.
-fn home_width(viewport: gpui::Pixels) -> gpui::Pixels {
-    px(800.).min(viewport - px(40.))
+fn home_width(viewport: f32) -> f32 {
+    800_f32.min(viewport - 40.)
 }
 
-fn panel_geometry(
-    viewport: gpui::Pixels,
-    requested: i32,
-    panel: Panel,
-) -> (gpui::Pixels, gpui::Pixels) {
-    let inset = if viewport < px(940.) {
-        px(20.)
-    } else {
-        px(32.)
-    };
+fn panel_geometry(viewport: f32, requested: i32, panel: Panel) -> (f32, f32) {
+    let inset = if viewport < 940. { 20. } else { 32. };
     let width = match panel {
-        Panel::Settings | Panel::More | Panel::Library | Panel::Providers | Panel::Models => {
-            px(770.)
-        }
-        _ => px(requested as f32),
+        Panel::Settings | Panel::More | Panel::Library | Panel::Providers | Panel::Models => 770.,
+        _ => requested as f32,
     };
-    (inset, width.min(viewport - px(40.) - inset - inset))
+    (inset, width.min(viewport - 40. - inset - inset))
 }
 
 #[test]
 fn responsive_panel_matrix() {
     for viewport in [760., 799., 939., 940., 1100., 1440.] {
-        let landing = home_width(px(viewport));
-        assert!(landing + px(40.) <= px(viewport));
-        assert!((px(720.)..=px(800.)).contains(&landing));
+        let landing = home_width(viewport);
+        assert!(landing + 40. <= viewport);
+        assert!((720.0..=800.0).contains(&landing));
         for requested in [460, 770, 1050] {
             for panel in [
                 Panel::Read,
@@ -133,12 +107,12 @@ fn responsive_panel_matrix() {
                 Panel::Providers,
                 Panel::Models,
             ] {
-                let (pad, width) = panel_geometry(px(viewport), requested, panel);
-                assert!(width + pad + pad + px(40.) <= px(viewport));
+                let (pad, width) = panel_geometry(viewport, requested, panel);
+                assert!(width + pad + pad + 40. <= viewport);
                 if matches!(panel, Panel::Read | Panel::Recall | Panel::Split) {
-                    assert!(width <= px(requested as f32) && width >= px(460.));
+                    assert!(width <= requested as f32 && width >= 460.);
                 } else {
-                    assert!(width >= px(680.));
+                    assert!(width >= 680.);
                 }
             }
         }
@@ -195,14 +169,6 @@ fn button_contrast() {
         }
     }
 }
-fn icon(name: &'static str, color: u32, size: f32) -> impl IntoElement {
-    gpui::svg()
-        .path(name)
-        .size(px(size))
-        .flex_shrink_0()
-        .text_color(rgb(color))
-}
-
 fn command_icon(action: &Cmd) -> Option<&'static str> {
     use crate::tutor::Command;
     Some(match action {
@@ -243,74 +209,63 @@ fn command_icon(action: &Cmd) -> Option<&'static str> {
         _ => return None,
     })
 }
-fn row() -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .flex_shrink_0()
-        .items_center()
-        .gap_2()
+fn rgb(value: u32) -> Color {
+    Color::srgb(value)
 }
-fn col() -> Div {
-    div().flex().flex_col().gap_3().flex_shrink_0()
+fn row() -> El {
+    rune::row().flex_wrap().shrink_by(0.).items_center().gap(8.)
 }
-fn metadata(t: impl Into<String>, n: f32, ink: u32) -> Div {
-    text(t, n, ink).font_family("Google Sans Mono")
+fn col() -> El {
+    rune::col().gap(12.).shrink_by(0.)
 }
-fn text(t: impl Into<String>, n: f32, ink: u32) -> Div {
-    div()
-        .when(n >= 24., |d| d.font_weight(gpui::FontWeight::BOLD))
-        .text_size(px(n))
-        .line_height(px(n * 1.48))
-        .text_color(rgb(ink))
-        .child(Into::<String>::into(t))
+fn text(t: impl Into<String>, n: f32, ink: u32) -> El {
+    rune::text(t.into())
+        .font(TextStyle::new(n, if n >= 24. { 700. } else { 400. }).lh(n * 1.48))
+        .color(rgb(ink))
+        .wrap_anywhere()
 }
-struct Hint(String, usize);
-impl Render for Hint {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let (_, _, surface, ink, _, accent, _) = PALETTES[self.1];
-        text(&self.0, 14., ink)
-            .max_w(px(460.))
-            .p_2()
-            .rounded_lg()
-            .bg(rgb(surface))
-            .border_1()
-            .border_color(rgb(accent))
+fn metadata(t: impl Into<String>, n: f32, ink: u32) -> El {
+    text(t, n, ink).font(
+        TextStyle::new(n, 400.)
+            .lh(n * 1.48)
+            .family(rune::Family::Named("Google Sans Mono")),
+    )
+}
+trait Conditional {
+    fn when(self, condition: bool, f: impl FnOnce(Self) -> Self) -> Self
+    where
+        Self: Sized;
+}
+impl Conditional for El {
+    fn when(self, condition: bool, f: impl FnOnce(Self) -> Self) -> Self {
+        if condition { f(self) } else { self }
     }
 }
-
+fn control(el: El, label: impl Into<String>, a: Cmd) -> El {
+    el.role("button")
+        .label(label.into())
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .on_press(move |r: &mut Reader, tx: &mut Tx| r.action(a.clone(), tx))
+}
 impl Reader {
-    fn remove_recent_button(
-        &self,
-        cx: &Context<Self>,
-        path: &std::path::Path,
-        index: usize,
-    ) -> impl IntoElement + use<> {
-        let theme = self.s.theme;
-        let path = path.to_owned();
-        let (_, _, _, ink, muted, _, soft) = PALETTES[theme];
-        row()
-            .id(("remove-recent", index))
-            .size(px(36.))
-            .justify_center()
-            .rounded_full()
-            .cursor_pointer()
-            .child(icon("x", muted, 17.))
-            .hover(move |d| d.bg(rgb(soft)).border_1().border_color(rgb(ink)))
-            .tooltip(move |_, cx| {
-                cx.new(|_| Hint("Remove from recent papers".into(), theme))
-                    .into()
-            })
-            .on_click(cx.listener(move |r, _, _, cx| r.action(Cmd::RemoveRecent(path.clone()), cx)))
+    fn remove_recent_button(&self, _cx: &Cx<Self>, path: &std::path::Path, index: usize) -> El {
+        let (_, _, _, ink, muted, _, soft) = PALETTES[self.s.theme];
+        control(
+            rune::row()
+                .key(format!("remove-{index}"))
+                .size(36., 36.)
+                .center()
+                .radius(18.)
+                .shrink_by(0.)
+                .child(icon("x", muted, 17.))
+                .hover_fill(rgb(soft))
+                .hover_border(rgb(ink)),
+            "Remove from recent papers",
+            Cmd::RemoveRecent(path.to_owned()),
+        )
     }
-    fn btn(
-        &self,
-        cx: &Context<Self>,
-        label: impl Into<String>,
-        a: Cmd,
-        active: bool,
-    ) -> AnyElement {
+    fn btn(&self, _cx: &Cx<Self>, label: impl Into<String>, a: Cmd, active: bool) -> El {
         let outlined = (self.book.is_none() && self.panel == Panel::Read && matches!(a, Cmd::Open))
             || matches!(
                 &a,
@@ -378,88 +333,89 @@ impl Reader {
             s => (command_icon(&a), matches!(a, Cmd::Page(1)), s),
         };
         let glyph_color = if active { fg } else { PALETTES[self.s.theme].5 };
-        let content = if let Some(name) = glyph {
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .when(!trailing, |d| d.child(icon(name, glyph_color, 18.)))
-                .when(!caption.is_empty(), |d| d.child(caption.to_owned()))
-                .when(trailing, |d| d.child(icon(name, glyph_color, 18.)))
-                .into_any_element()
-        } else {
-            label.into_any_element()
-        };
-        div()
-            .id(("control", id))
-            .max_w_full()
-            .when(title, |d| {
-                d.w_full().min_w(px(0.)).flex_shrink_0().whitespace_normal()
+        let mut button = rune::row()
+            .key(if matches!(a, Cmd::OpenTunnel) {
+                "pair-phone".to_string()
+            } else {
+                format!("control-{id}")
             })
-            .cursor_pointer()
-            .rounded(px(if item {
+            .items_center()
+            .gap(8.)
+            .radius(if item {
                 12.
             } else if toggle && !active {
                 9.
             } else {
                 26.
-            }))
-            .px(if toggle || glyph.is_some() {
-                px(12.)
-            } else {
-                px(16.)
             })
-            .py_2()
-            .min_h(px(42.))
-            .text_size(px(if item { 16. } else { 14. }))
-            .line_height(px(23.))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .border_1()
-            .when(outlined, |d| d.border_2())
-            .border_color(rgb(edge))
-            .bg(rgb(normal))
-            .text_color(rgb(fg))
-            .hover(move |s| s.border_color(rgb(outline)).bg(rgb(hover)))
-            .active(move |s| s.border_color(rgb(outline)).bg(rgb(pressed)))
-            .on_click(cx.listener(move |v, _, _, cx| v.action(a.clone(), cx)))
-            .child(content)
-            .into_any_element()
-    }
-    fn section_button(&self, cx: &Context<Self>, title: &'static str, detail: &str) -> AnyElement {
-        let (_, _, _, ink, muted, accent, soft) = PALETTES[self.s.theme];
-        let hover = TINT[self.s.theme];
-        let expanded = self.section == Some(title);
-        row()
-            .id(title)
-            .cursor_pointer()
-            .rounded_lg()
-            .px_3()
-            .py_2()
-            .min_h(px(48.))
-            .bg(rgb(soft))
-            .border_1()
-            .border_color(rgb(accent))
-            .hover(move |d| d.bg(rgb(hover)))
-            .child(
-                text(title, 17., ink)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .flex_1(),
+            .px(if toggle || glyph.is_some() { 12. } else { 16. })
+            .py(8.)
+            .min_h(42.)
+            .border(if outlined { 2. } else { 1. }, rgb(edge))
+            .fill(rgb(normal))
+            .hover_border(rgb(outline))
+            .hover_fill(rgb(hover))
+            .press_fill(rgb(pressed))
+            .press_border(rgb(outline));
+        if title {
+            button = button.w_full().min_w(0.)
+        } else {
+            button = button.justify_center()
+        }
+        if matches!(a, Cmd::Tutor(crate::tutor::Command::Selection)) {
+            button = button.keeps_text_selection()
+        }
+        if let Some(name) = glyph.filter(|_| !trailing) {
+            button = button.child(icon(name, glyph_color, 18.))
+        }
+        if !caption.is_empty() {
+            let size = if item { 16. } else { 14. };
+            button = button.child(
+                text(caption, size, fg)
+                    .font(TextStyle::new(size, 600.).lh(23.))
+                    .min_w(0.),
             )
-            .child(text(detail, 15., muted))
-            .child(icon(
-                if expanded {
-                    "chevron-up"
-                } else {
-                    "chevron-down"
-                },
-                accent,
-                20.,
-            ))
-            .on_click(cx.listener(move |r, _, _, cx| r.action(Cmd::Section(title), cx)))
-            .into_any_element()
+        }
+        if let Some(name) = glyph.filter(|_| trailing) {
+            button = button.child(icon(name, glyph_color, 18.))
+        }
+        control(button, label, a)
     }
-    fn settings(&self, cx: &Context<Self>) -> Div {
+    fn section_button(&self, _cx: &Cx<Self>, title: &'static str, detail: &str) -> El {
+        let (_, _, _, ink, muted, accent, soft) = PALETTES[self.s.theme];
+        let expanded = self.section == Some(title);
+        control(
+            rune::row()
+                .key(title)
+                .items_center()
+                .gap(8.)
+                .radius(10.)
+                .px(12.)
+                .py(8.)
+                .min_h(48.)
+                .fill(rgb(soft))
+                .border(1., rgb(accent))
+                .hover_fill(rgb(TINT[self.s.theme]))
+                .child(
+                    text(title, 17., ink)
+                        .font(TextStyle::new(17., 600.))
+                        .grow(1.),
+                )
+                .child(text(detail, 15., muted))
+                .child(icon(
+                    if expanded {
+                        "chevron-up"
+                    } else {
+                        "chevron-down"
+                    },
+                    accent,
+                    20.,
+                )),
+            title,
+            Cmd::Section(title),
+        )
+    }
+    fn settings(&self, cx: &Cx<Self>) -> El {
         use Cmd::*;
         let (_, _, _, ink, muted, _, _) = PALETTES[self.s.theme];
         let s = &self.s;
@@ -486,7 +442,7 @@ impl Reader {
         if self.section == Some("Theme") {
             let mut groups = row().items_start();
             for light in [true, false] {
-                let mut column = col().gap_1().flex_1().min_w(px(170.)).child(text(
+                let mut column = col().gap(4.).grow(1.).min_w(0.).min_w(170.).child(text(
                     if light { "Light" } else { "Dark" },
                     15.,
                     muted,
@@ -502,25 +458,24 @@ impl Reader {
                         .strip_suffix(" Light")
                         .or_else(|| name.strip_suffix(" Dark"))
                         .unwrap_or(name);
-                    column =
-                        column.child(
-                            row()
-                                .id(("theme", i))
-                                .cursor_pointer()
-                                .rounded_lg()
-                                .px_3()
-                                .py_2()
-                                .bg(rgb(paper))
-                                .border_2()
-                                .border_color(rgb(if selected { color } else { paper }))
-                                .hover(move |d| d.border_color(rgb(fg)))
-                                .child(div().rounded_full().size(px(16.)).bg(rgb(color)))
-                                .child(text(label, 15., fg).flex_1())
-                                .when(selected, |d| d.child(icon("check", color, 18.)))
-                                .on_click(cx.listener(move |r, _, _, cx| {
-                                    r.action(Set("theme", i as i32), cx)
-                                })),
-                        );
+                    column = column.child(
+                        row()
+                            .key(format!("theme-{i}"))
+                            .focusable(true)
+                            .cursor(rune::Cursor::Pointer)
+                            .radius(10.)
+                            .px(12.)
+                            .py(8.)
+                            .fill(rgb(paper))
+                            .border(2., rgb(if selected { color } else { paper }))
+                            .hover_border(rgb(fg))
+                            .child(rune::row().radius(32.).size(16., 16.).fill(rgb(color)))
+                            .child(text(label, 15., fg).grow(1.).min_w(0.))
+                            .when(selected, |d| d.child(icon("check", color, 18.)))
+                            .on_press(move |r: &mut Reader, cx: &mut Tx| {
+                                r.action(Set("theme", i as i32), cx)
+                            }),
+                    );
                 }
                 groups = groups.child(column);
             }
@@ -530,11 +485,11 @@ impl Reader {
                 muted,
             ));
         }
-        let mut fonts = row().gap_1();
+        let mut fonts = row().gap(4.);
         for (i, f) in FONTS.iter().enumerate() {
             fonts = fonts.child(self.btn(cx, *f, Set("font", i as i32), i == s.font))
         }
-        let mut modes = row().gap_1();
+        let mut modes = row().gap(4.);
         for (i, t) in ["Guided", "Quiet", "Clue hunt", "Focus"].iter().enumerate() {
             modes = modes.child(self.btn(cx, *t, Set("mode", i as i32), i == s.mode))
         }
@@ -547,7 +502,7 @@ impl Reader {
         if self.section == Some("Reading mode") {
             let mut body = settings.child(modes).child(text(description, 15., muted));
             if s.mode == 3 {
-                let mut interval = row().gap_1().child(text("Recall", 15., muted).mr_2());
+                let mut interval = row().gap(4.).child(text("Recall", 15., muted).mr(8.));
                 for (n, label) in [
                     (0, "On demand"),
                     (1, "1 passage"),
@@ -576,8 +531,8 @@ impl Reader {
             }
             if s.mode == 2 {
                 let mut goals = row()
-                    .gap_1()
-                    .child(text("Clues per round", 15., muted).mr_2());
+                    .gap(4.)
+                    .child(text("Clues per round", 15., muted).mr(8.));
                 for n in [1, 3, 5, 8] {
                     goals = goals.child(self.btn(
                         cx,
@@ -611,7 +566,7 @@ impl Reader {
             }
             body = body.child(
                 row()
-                    .child(text(label, 15., ink).w(px(200.)))
+                    .child(text(label, 15., ink).w(200.))
                     .child(self.btn(cx, "−", Set(name, -diff), false))
                     .child(self.btn(cx, "+", Set(name, diff), false)),
             )
@@ -633,17 +588,15 @@ impl Reader {
         body.child(text("Text preview", 15., muted))
             .child(self.passage(&sample, ink))
     }
-    fn passage(&self, t: &str, ink: u32) -> Div {
-        text(t, self.s.size as f32, ink)
-            .min_w(px(0.))
-            .max_w_full()
-            .whitespace_normal()
-            .font_family(FONTS[self.s.font])
-            .font_weight(gpui::FontWeight::NORMAL)
-            .flex_shrink_0()
-            .line_height(px(self.s.size as f32 * self.s.space as f32 / 10.))
+    fn passage(&self, t: &str, ink: u32) -> El {
+        let n = self.s.size as f32;
+        text(t, n, ink).min_w(0.).font(
+            TextStyle::new(n, 400.)
+                .family(rune::Family::Named(FONTS[self.s.font]))
+                .lh(n * self.s.space as f32 / 10.),
+        )
     }
-    fn display(&self, cx: &Context<Self>, width: gpui::Pixels) -> Div {
+    fn display(&self, cx: &Cx<Self>, width: f32) -> El {
         use Cmd::*;
         let (_, _, _, ink, muted, accent, soft) = PALETTES[self.s.theme];
         let mut body = col().w(width);
@@ -696,7 +649,6 @@ impl Reader {
             return body.child(self.library_view(cx, width));
         }
         if self.book.is_none() || self.panel == Panel::Recent {
-            let theme = self.s.theme;
             if self.removed.is_some() {
                 body = body.child(
                     row()
@@ -717,9 +669,9 @@ impl Reader {
             } else {
                 let mut card = col()
                     .w_full()
-                    .p_6()
-                    .rounded(px(28.))
-                    .bg(rgb(TINT[self.s.theme]));
+                    .padding(24.)
+                    .radius(28.)
+                    .fill(rgb(TINT[self.s.theme]));
                 if let Some(path) = self.s.recent.first() {
                     let title = path
                         .file_stem()
@@ -732,27 +684,27 @@ impl Reader {
                                 .justify_between()
                                 .child(
                                     text("Continue reading", 16., accent)
-                                        .font_weight(gpui::FontWeight::SEMIBOLD),
+                                        .font(TextStyle::new(16., 600.)),
                                 )
                                 .child(self.remove_recent_button(cx, path, 0)),
                         )
                         .child(
-                            text(&title, if width < px(760.) { 23. } else { 26. }, ink)
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .line_height(px(34.))
+                            text(&title, if width < 760. { 23. } else { 26. }, ink)
+                                .font(
+                                    TextStyle::new(if width < 760. { 23. } else { 26. }, 700.)
+                                        .lh(34.),
+                                )
                                 .w_full()
                                 .truncate()
-                                .id("latest-title")
-                                .tooltip(move |_, cx| {
-                                    cx.new(|_| Hint(title.clone(), theme)).into()
-                                }),
+                                .key("latest-title")
+                                .label(title.clone()),
                         );
                     if let Some(place) = self.s.recent_places.get(path) {
                         card = card.child(metadata(place.label(), 14., muted));
                     }
                     card = card.child(
                         row()
-                            .mt_2()
+                            .mt(8.)
                             .child(self.btn(cx, "Resume", File(path.clone()), true))
                             .child(self.btn(cx, "Open PDF", Open, false)),
                     );
@@ -785,10 +737,10 @@ impl Reader {
                         row()
                             .w_full()
                             .justify_between()
-                            .mt_2()
+                            .mt(8.)
                             .child(
                                 text("Other recent papers", 18., ink)
-                                    .font_weight(gpui::FontWeight::SEMIBOLD),
+                                    .font(TextStyle::new(16., 600.)),
                             )
                             .child(self.btn(cx, "View all", Show(Panel::Recent), false)),
                     );
@@ -812,46 +764,47 @@ impl Reader {
                         .unwrap_or_default()
                         .to_string_lossy()
                         .into_owned();
-                    let mut title = col().gap_1().min_w(px(0.)).flex_1().child(
+                    let mut title = col().gap(4.).min_w(0.).grow(1.).min_w(0.).child(
                         text(&full, 17., ink)
                             // Account for both actions, row padding and the open indicator
-                            // before GPUI measures the ellipsis inside this flexible row.
-                            .w(width - px(if same { 162. } else { 114. }))
+                            // before Rune measures the ellipsis inside this flexible row.
+                            .w(width - if same { 162. } else { 114. })
                             .truncate(),
                     );
                     if let Some(place) = self.s.recent_places.get(path) {
                         title = title.child(metadata(place.label(), 14., muted));
                     }
-                    body =
-                        body.child(
-                            row()
-                                .w_full()
-                                .flex_nowrap()
-                                .pr_2()
-                                .rounded(px(18.))
-                                .bg(rgb(PALETTES[self.s.theme].2))
-                                .child(
-                                    row()
-                                        .id(("recent", index))
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .flex_nowrap()
-                                        .p_4()
-                                        .rounded(px(18.))
-                                        .cursor_pointer()
-                                        .hover(move |d| d.bg(rgb(soft)))
-                                        .tooltip(move |_, cx| {
-                                            cx.new(|_| Hint(full.clone(), theme)).into()
-                                        })
-                                        .child(title)
-                                        .when(same, |d| d.child(text("Open", 14., accent)))
-                                        .child(icon("chevron-right", accent, 18.))
-                                        .on_click(cx.listener(move |r, _, _, cx| {
-                                            r.action(action.clone(), cx)
-                                        })),
-                                )
-                                .child(self.remove_recent_button(cx, path, index)),
-                        );
+                    body = body.child(
+                        rune::row()
+                            .items_center()
+                            .gap(8.)
+                            .w_full()
+                            .pr(8.)
+                            .radius(18.)
+                            .fill(rgb(PALETTES[self.s.theme].2))
+                            .child(
+                                rune::row()
+                                    .items_center()
+                                    .gap(8.)
+                                    .key(format!("recent-{index}"))
+                                    .grow(1.)
+                                    .min_w(0.)
+                                    .min_w(0.)
+                                    .padding(16.)
+                                    .radius(18.)
+                                    .focusable(true)
+                                    .cursor(rune::Cursor::Pointer)
+                                    .hover_fill(rgb(soft))
+                                    .label(full.clone())
+                                    .child(title)
+                                    .when(same, |d| d.child(text("Open", 14., accent)))
+                                    .child(icon("chevron-right", accent, 18.))
+                                    .on_press(move |r: &mut Reader, cx: &mut Tx| {
+                                        r.action(action.clone(), cx)
+                                    }),
+                            )
+                            .child(self.remove_recent_button(cx, path, index)),
+                    );
                 }
                 if !home {
                     body = body.child(
@@ -871,7 +824,7 @@ impl Reader {
             return self.page_picker(cx, width);
         }
         if self.panel == Panel::More {
-            let group = |_: &str| col().gap_1();
+            let group = |_: &str| col().gap(4.);
             let tint = TINT[self.s.theme];
             let surface = PALETTES[self.s.theme].2;
             let stacked = self.section.is_some();
@@ -885,29 +838,28 @@ impl Reader {
                 };
                 let id = self.serial.get();
                 self.serial.set(id + 1);
-                div()
-                    .id(("control", id))
+                rune::row()
+                    .key(format!("control-{id}"))
                     .w_full()
-                    .cursor_pointer()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(10.))
-                    .bg(rgb(soft))
-                    .hover(move |s| s.bg(rgb(tint)))
-                    .active(move |s| s.bg(rgb(surface)))
-                    .on_click(cx.listener(move |v, _, _, cx| v.action(action.clone(), cx)))
-                    .flex()
+                    .focusable(true)
+                    .cursor(rune::Cursor::Pointer)
+                    .px(12.)
+                    .py(8.)
+                    .radius(10.)
+                    .fill(rgb(soft))
+                    .hover_fill(rgb(tint))
+                    .press_fill(rgb(surface))
+                    .on_press(move |v: &mut Reader, cx: &mut Tx| v.action(action.clone(), cx))
                     .items_center()
                     .when(stacked, |d| d.justify_center())
                     .child(
-                        div()
-                            .flex()
+                        rune::row()
                             .items_center()
-                            .gap_3()
-                            .when(stacked, |d| d.w(px(208.)).max_w_full())
-                            .when(text_only, |d| d.child(div().size(px(18.))))
+                            .gap(12.)
+                            .when(stacked, |d| d.w(208.))
+                            .when(text_only, |d| d.child(rune::row().size(18., 18.)))
                             .when(!text_only, |d| d.child(icon(glyph, accent, 18.)))
-                            .child(text(label, 15., ink).when(stacked, |d| d.flex_1())),
+                            .child(text(label, 15., ink).when(stacked, |d| d.grow(1.).min_w(0.))),
                     )
             };
             let mut reading = if p.blank {
@@ -952,9 +904,9 @@ impl Reader {
                 if self.visible {
                     body = body.child(
                         col()
-                            .bg(rgb(soft))
-                            .rounded(px(16.))
-                            .p_3()
+                            .fill(rgb(soft))
+                            .radius(16.)
+                            .padding(12.)
                             .child(text(
                                 format!("Previous idea   ·   Page {}", previous.page + 1),
                                 15.,
@@ -1071,9 +1023,9 @@ impl Reader {
         body = body.child(
             row()
                 .justify_center()
-                .gap_4()
+                .gap(16.)
                 .when(show_heading, |d| {
-                    d.child(text(shorten(&p.heading, 55), 24., accent).text_center())
+                    d.child(text(shorten(&p.heading, 55), 24., accent).align(rune::Align::Center))
                 })
                 .child(metadata(label, 14., muted)),
         );
@@ -1082,13 +1034,13 @@ impl Reader {
  let parts=phrases(&p.text);
  body=body.child(metadata(format!("Part {} of {}",self.word+1,parts.len()),16.,accent));
  for (n,part) in parts.iter().enumerate().take(self.word+1){
- body=body.child(if n==self.word{self.passage(part,ink).border_l_4().border_color(rgb(accent)).pl_4()}else{text(part,17.,muted)})
+ body=body.child(if n==self.word{self.passage(part,ink).border_sides([0.,0.,0.,4.],rgb(accent)).pl(16.)}else{text(part,17.,muted)})
  }
  body=body.child(row().child(self.btn(cx,"← Back",Next(-1),false)).child(self.btn(cx,if self.word+1==parts.len(){"Full sentence →"}else{"Next part →"},Next(1),true)).child(self.btn(cx,"Explain this part   E",Tutor(crate::tutor::Command::Open),false)).child(self.btn(cx,"Find a term",Show(Panel::Find),false)));
  }
  Panel::Read=>{
  if p.blank {
- return body.child(text("No text was found on this page. Open the original to read it or run OCR.",18.,ink).text_center())
+ return body.child(text("No text was found on this page. Open the original to read it or run OCR.",18.,ink).align(rune::Align::Center))
  .child(row().justify_center().child(self.btn(cx,"View original page   Enter",Show(Panel::Source),true)))
  }
  if i==0 && self.s.mode!=3{
@@ -1101,7 +1053,7 @@ impl Reader {
  let explain=||if selecting{self.btn(cx,"Explain selection   E",Tutor(crate::tutor::Command::Selection),false)}else{self.btn(cx,"Explain   E",Tutor(crate::tutor::Command::Open),false)};
  let label_only=b.diagram().is_some_and(|d| d.caption.starts_with(p.text.trim()) && p.text.trim().len()<=d.label.len()+2);
  if self.s.mode==3{
- if !label_only{body=body.child(self.selectable_passage(cx).w(width).py_3());}
+ if !label_only{body=body.child(self.selectable_passage(cx).w(width).py(12.));}
  if b.diagram().is_some(){if selecting{body=body.child(row().justify_center().child(explain()))}return body.child(self.diagram_view(cx,width,false))}
  let action = explain();
  return body.child(row().w(width).justify_center().child(action))
@@ -1115,12 +1067,11 @@ impl Reader {
  let previous_size=(self.s.size as f32*0.78).clamp(16.,22.);
  body=body.child(text(if j.pin==Some(prev){"PINNED"}else{"PREVIOUS"},12.,muted))
  .child(text(&b.ps[prev].text,previous_size,muted)
- .font_family(FONTS[self.s.font]).font_weight(gpui::FontWeight::NORMAL)
- .line_height(px(previous_size*self.s.space as f32/10.)));
+ .font(TextStyle::new(previous_size,400.).family(rune::Family::Named(FONTS[self.s.font])).lh(previous_size*self.s.space as f32/10.)));
  }}
- if !label_only{body=body.child(div().h(px(2.)).bg(rgb(soft))).child(self.selectable_passage(cx).border_l_4().border_color(rgb(accent)).pl_4());}
+ if !label_only{body=body.child(rune::row().h(2.).fill(rgb(soft))).child(self.selectable_passage(cx).border_sides([0.,0.,0.,4.],rgb(accent)).pl(16.));}
  if b.diagram().is_some(){body=body.child(self.diagram_view(cx,width,false))}
- if let Some(note)=j.notes.get(&i){body=body.child(text(format!("My note   ·   {note}"),16.,ink).bg(rgb(soft)).p_3().rounded_lg())}
+ if let Some(note)=j.notes.get(&i){body=body.child(text(format!("My note   ·   {note}"),16.,ink).fill(rgb(soft)).padding(12.).radius(10.))}
  if self.s.mode!=1||selecting{
  let mut actions=row().justify_center();
  if b.diagram().is_none()||selecting{actions=actions.child(explain())}
@@ -1153,7 +1104,7 @@ impl Reader {
  Panel::Help=>{
  if let Some(g)=b.guide(){
  body=body.child(text("In plain language",27.,accent)).child(self.passage(&g.gist,ink))
- .child(text(&g.map,18.,ink).bg(rgb(soft)).rounded(px(20.)).p_4())
+ .child(text(&g.map,18.,ink).fill(rgb(soft)).radius(20.).padding(16.))
  .child(row().child(self.btn(cx,"Quick check",Tutor(crate::tutor::Command::Check),true)).child(self.btn(cx,"Show context",Reveal,false)).child(self.btn(cx,"Back to reading",Show(Panel::Read),false)));
  if !self.visible{return body}
  }else{
@@ -1164,21 +1115,21 @@ impl Reader {
  body=body.child(self.passage(&p.text,ink));
  if !self.visible{return body.child(self.btn(cx,"Find earlier mentions",Reveal,false))}
  body=body.child(text("EARLIER PASSAGES WITH SHARED WORDS",13.,accent)).child(text("These are possible connections. Check the wording before relying on one.",14.,muted));
- for (k,terms) in links(&b.ps,i){body=body.child(col().bg(rgb(soft)).p_4().rounded_lg().child(text(&b.ps[k].text,16.,ink)).child(self.btn(cx,format!("Page {}  ·  {}",b.ps[k].page+1,shorten(&terms,44)),Jump(k),false)))}
+ for (k,terms) in links(&b.ps,i){body=body.child(col().fill(rgb(soft)).padding(16.).radius(10.).child(text(&b.ps[k].text,16.,ink)).child(self.btn(cx,format!("Page {}  ·  {}",b.ps[k].page+1,shorten(&terms,44)),Jump(k),false)))}
  }
  Panel::Source=>{
  body=body.child(row().child(self.btn(cx,"−",Zoom(-150),false)).child(self.btn(cx,"+",Zoom(150),false)).child(self.btn(cx,"OCR this page",Ocr(false),false)).child(self.btn(cx,"OCR empty pages",Ocr(true),false)));
  if j.ocr.contains_key(&p.page){body=body.child(self.btn(cx,"Restore original text layer",UndoOcr,false))}
  if let Some((path,w,h))=&self.preview{
  let page_width=f32::from(width)*self.zoom as f32/800.;
- body=body.child(div().id(("page-scroll",p.page)).overflow_x_scroll().w(width).flex_shrink_0().child(img(path.clone()).flex_shrink_0().w(px(page_width)).h(px(page_width* *h as f32/ *w as f32))));
+ body=body.child(rune::row().key(format!("page-scroll-{}",p.page)).scroll_x().w(width).shrink_by(0.).child(diagram_view::source_image(path,page_width,page_width* *h as f32/ *w as f32)));
  }
  }
  Panel::Pace=>{
  let words=p.text.split_whitespace().collect::<Vec<_>>();
  let w=words.get(self.word).copied().unwrap_or("");
  body=body.child(metadata(format!("{} / {}   ·   {} wpm",self.word+1,words.len(),self.s.wpm),14.,muted))
- .child(col().p_8().rounded_xl().bg(rgb(soft)).items_center().child(text(w,(self.s.size+10)as f32,ink).font_family(FONTS[self.s.font])))
+ .child(col().padding(32.).radius(14.).fill(rgb(soft)).items_center().child(text(w,(self.s.size+10)as f32,ink).font(TextStyle::new((self.s.size+10)as f32,400.).family(rune::Family::Named(FONTS[self.s.font])))))
  .child(row().child(self.btn(cx,if self.running{"Pause"}else{"Play"},Play,true)).child(self.btn(cx,"Restart",Show(Panel::Pace),false)).child(self.btn(cx,"Slower",Set("wpm",-25),false)).child(self.btn(cx,"Faster",Set("wpm",25),false)));
  if !self.running{body=body.child(text(&p.text,17.,muted))}
  }
@@ -1204,310 +1155,5 @@ impl Reader {
  _=>{}
  }
         body
-    }
-}
-impl Render for Reader {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(windows)]
-        self.window_icon.sync(window, self.s.theme);
-        use Cmd::*;
-        self.prepare_diagram(cx);
-        self.serial.set(0);
-        let (_, bg, surface, ink, muted, accent, soft) = PALETTES[self.s.theme];
-        let home = self.book.is_none() && self.panel == Panel::Read;
-        let compact = window.viewport_size().width < px(940.);
-        let brand = row()
-            .child(img(self.logos[self.s.theme].clone()).size(px(32.)))
-            .child(
-                text("FolioQuest", 19., wordmark(self.s.theme))
-                    .font_family("Google Sans")
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .mr_2(),
-            );
-        let side = px(160.);
-        let brand = brand.when(self.book.is_some(), |d| d.w(side).flex_nowrap());
-        let mut head = row().px_3().child(brand.id("home-link").when(
-            self.book.is_some() && matches!(self.panel, Panel::Read | Panel::More),
-            |d| {
-                d.cursor_pointer()
-                    .rounded(px(12.))
-                    .hover(move |d| d.bg(rgb(soft)))
-                    .on_click(cx.listener(|r, _, _, cx| r.action(Home, cx)))
-            },
-        ));
-        let mut foot = row();
-        let mut progress = 0.;
-        if let Some(b) = &self.book {
-            head = head.flex_nowrap().gap_4().child(
-                text(shorten(&b.title, if compact { 44 } else { 76 }), 14., muted)
-                    .flex_1()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_center(),
-            );
-            head = head.child(
-                row()
-                    .w(side)
-                    .justify_end()
-                    .when(self.panel == Panel::Read, |d| {
-                        d.child(self.btn(cx, "More", Show(Panel::More), false))
-                    }),
-            );
-            // The header tracks the paper. The footer tracks the next recall pause.
-            progress = (b.journal.at + 1) as f32 / b.ps.len() as f32;
-            if self.panel == Panel::Recall {
-                foot = foot
-                    .child(self.btn(
-                        cx,
-                        if self.visible { "Reread   R" } else { "Reread" },
-                        Restart,
-                        false,
-                    ))
-                    .child(self.btn(
-                        cx,
-                        if focus_neighbor(&b.ps, &b.journal, 1).is_none() {
-                            "Finish"
-                        } else {
-                            if self.visible {
-                                "Continue →"
-                            } else {
-                                "Continue"
-                            }
-                        },
-                        Continue,
-                        self.visible,
-                    ));
-            } else if self.panel == Panel::Source {
-                foot = foot
-                    .child(self.btn(cx, "Previous page", Page(-1), false))
-                    .child(self.btn(cx, "Next page", Page(1), false))
-            } else if self.s.mode == 3 && self.panel == Panel::Read {
-                foot = foot.child(self.btn(cx, "← Back", Next(-1), false));
-                let group = recall_group(&b.ps, &b.journal, self.s.interval);
-                if let Some((indices, total)) = &group {
-                    let step = indices.len();
-                    foot = foot.child(
-                        metadata(format!("Recall group  {step} / {total}"), 14., muted).mx_2(),
-                    )
-                }
-                foot = foot.child(self.btn(
-                    cx,
-                    if group.is_some_and(|(indices, total)| indices.len() == total) {
-                        "Recall →"
-                    } else if focus_neighbor(&b.ps, &b.journal, 1).is_none() {
-                        "End"
-                    } else {
-                        "Next →"
-                    },
-                    Next(1),
-                    true,
-                ));
-            } else if matches!(self.panel, Panel::Read | Panel::Pace | Panel::Challenge) {
-                foot = foot
-                    .child(self.btn(cx, "← Back", Next(-1), false))
-                    .child(metadata(
-                        format!("{} / {}", b.journal.at + 1, b.ps.len()),
-                        14.,
-                        muted,
-                    ))
-                    .child(self.btn(
-                        cx,
-                        if b.journal.at + 1 == b.ps.len() {
-                            "End"
-                        } else {
-                            "Next →"
-                        },
-                        Next(1),
-                        true,
-                    ));
-            }
-        } else {
-            head = head.justify_between().child(
-                row()
-                    .child(self.btn(cx, "Library", Library, self.panel == Panel::Library))
-                    .when(!home, |d| {
-                        d.child(self.btn(
-                            cx,
-                            "Recent",
-                            Show(Panel::Recent),
-                            self.panel == Panel::Recent,
-                        ))
-                    })
-                    .child(self.btn(
-                        cx,
-                        "Customize",
-                        Show(Panel::Settings),
-                        self.panel == Panel::Settings,
-                    ))
-                    .when(!home, |d| d.child(self.btn(cx, "Open PDF", Open, true))),
-            );
-        }
-        if let Some(section) = self
-            .section
-            .filter(|_| matches!(self.panel, Panel::Settings | Panel::More))
-        {
-            foot = foot.child(self.btn(
-                cx,
-                if self.panel == Panel::More {
-                    "Back to More   Esc"
-                } else {
-                    "Back to Customize   Esc"
-                },
-                Section(section),
-                false,
-            ));
-            if self.book.is_some() {
-                foot = foot.child(self.btn(cx, "Back to reading", Show(Panel::Read), true));
-            }
-        } else if self.panel == Panel::Explain
-            && self.tutor.field.is_none()
-            && self.tutor.cancel.is_none()
-        {
-            let (label, action) = self.explanation_back();
-            foot = foot.child(self.btn(cx, format!("{label}   Esc"), action, false));
-        } else if !matches!(
-            self.panel,
-            Panel::Read | Panel::Recall | Panel::Help | Panel::Models | Panel::Providers
-        ) && self.tutor.field.is_none()
-            && self.tutor.cancel.is_none()
-        {
-            foot = foot.child(self.btn(
-                cx,
-                if self.book.is_some() {
-                    "Back to reading   Esc"
-                } else {
-                    "Close panel   Esc"
-                },
-                Show(Panel::Read),
-                false,
-            ))
-        }
-        let mut center = col().w_full().items_center().p_5();
-        // Let long passages grow beyond the viewport so the first line stays reachable.
-        if self.book.is_some()
-            && matches!(
-                self.panel,
-                Panel::Read | Panel::Recall | Panel::Split | Panel::Pace | Panel::Challenge
-            )
-        {
-            center = center.flex_grow().justify_center();
-        }
-        if !self.status.is_empty() {
-            center = center.child(
-                text(&self.status, 15., ink)
-                    .bg(rgb(soft))
-                    .rounded_lg()
-                    .p_3(),
-            )
-        }
-        let pos = self.book.as_ref().map(|b| b.journal.at).unwrap_or(0);
-        let document = self
-            .book
-            .as_ref()
-            .and_then(|b| b.save_path.file_stem())
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        let scroll_id = gpui::SharedString::from(format!(
-            "scroll-{document}-{:?}-{pos}-{}-{}",
-            self.panel,
-            match self.panel {
-                Panel::Explain => format!(
-                    "{}-{}-{}-{}-{}-{:?}-{}-{:?}",
-                    self.s.explainer.task,
-                    self.tutor.shown,
-                    self.tutor.options,
-                    self.tutor.details,
-                    self.tutor.original,
-                    self.tutor.field,
-                    self.tutor.history.len(),
-                    self.tutor.section
-                ),
-                Panel::Library =>
-                    format!("{:?}-{:?}-{}", self.section, self.library_sort(), self.edit),
-                Panel::Map => self.offset.to_string(),
-                Panel::Split => self.word.to_string(),
-                Panel::More | Panel::Settings => format!("{:?}", self.section),
-                Panel::Recall => self.visible.to_string(),
-                _ => String::new(),
-            },
-            if self.panel == Panel::Explain {
-                self.tutor.generation as usize * 4
-                    + usize::from(!self.tutor.answer.is_empty())
-                    + 2 * usize::from(self.tutor.cancel.is_some())
-            } else if self.panel == Panel::Library {
-                self.offset
-            } else {
-                0
-            }
-        ));
-        // Resolve width before GPUI measures the wrapped passage. Percentage
-        // widths with a max-width can undercount lines during flex layout.
-        let (inset, width) = if home {
-            (px(0.), home_width(window.viewport_size().width))
-        } else {
-            panel_geometry(window.viewport_size().width, self.s.width, self.panel)
-        };
-        center = center.child(
-            col()
-                .p(inset)
-                .w(width + inset + inset)
-                .rounded(px(40.))
-                .bg(rgb(match self.panel {
-                    Panel::Read if home => bg,
-                    Panel::Read | Panel::Pace | Panel::Split | Panel::Recall | Panel::Challenge => {
-                        TINT[self.s.theme]
-                    }
-                    Panel::Library => bg,
-                    _ => surface,
-                }))
-                .child(self.display(cx, width)),
-        );
-        let head = head.p_3().flex_shrink_0().bg(rgb(bg));
-        let head = if home {
-            row()
-                .w_full()
-                .justify_center()
-                .child(head.w(width + px(24.)))
-        } else {
-            head
-        };
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(bg))
-            .font_family("Google Sans")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|r, e: &KeyDownEvent, _, cx| r.key(e, cx)))
-            .child(head)
-            .when(self.book.is_some() && self.panel == Panel::Read, |d| {
-                d.child(
-                    div()
-                        .h(px(4.))
-                        .w_full()
-                        .bg(rgb(soft))
-                        .child(div().h_full().bg(rgb(accent)).w(gpui::relative(progress))),
-                )
-            })
-            .child(
-                div()
-                    .id(scroll_id)
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .child(center),
-            )
-            .child(
-                col()
-                    .items_center()
-                    .gap_1()
-                    .p_3()
-                    .bg(rgb(bg))
-                    .child(foot.w_full().justify_center()),
-            )
-            .relative()
-            .children(self.lightbox(cx, window.viewport_size()))
     }
 }

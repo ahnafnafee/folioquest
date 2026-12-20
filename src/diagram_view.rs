@@ -1,16 +1,79 @@
 use super::*;
-use std::{collections::HashMap, path::PathBuf};
+use rune::{Cursor, Cx, El, Tx, el};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::mpsc,
+    time::Duration,
+};
 
-// Keep only dimensions in memory. PNGs belong to the book's temporary folder.
+thread_local! {
+    // The lightbox and its thumbnail share a texture. Keep the last original
+    // page as well, without retaining every page of a long paper.
+    static IMAGES: RefCell<Vec<(PathBuf,rune::Pixels)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn decode(path: &Path) -> Option<rune::Pixels> {
+    let mut decoder = png::Decoder::new(std::fs::File::open(path).ok()?);
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let mut bytes = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut bytes).ok()?;
+    bytes.truncate(info.buffer_size());
+    let rgba = match info.color_type {
+        png::ColorType::Rgb => bytes
+            .chunks_exact(3)
+            .flat_map(|c| [c[0], c[1], c[2], 255])
+            .collect(),
+        png::ColorType::Rgba => bytes,
+        _ => return None,
+    };
+    Some(rune::Pixels::from_rgba(info.width, info.height, rgba))
+}
+
+pub(super) fn source_image(path: &Path, width: f32, height: f32) -> El {
+    IMAGES.with_borrow_mut(|cache| {
+        let pixels = if let Some(i) = cache.iter().position(|(p, _)| p == path) {
+            cache.remove(i).1
+        } else if let Some(p) = decode(path) {
+            p
+        } else {
+            return text("Image unavailable", 16., 0x765757);
+        };
+        let image = el().size(width, height).pixels(&pixels);
+        cache.insert(0, (path.to_owned(), pixels));
+        cache.truncate(2);
+        image
+    })
+}
+type Pending = (PathBuf, mpsc::Receiver<Option<(u32, u32)>>);
+
+#[test]
+fn pdf_raster_pixels_keep_rgb_and_alpha() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preview.png");
+    for (kind, alpha) in [(png::ColorType::Rgb, 255u8), (png::ColorType::Rgba, 127u8)] {
+        let mut encoder = png::Encoder::new(std::fs::File::create(&path).unwrap(), 1, 1);
+        encoder.set_color(kind);
+        let mut writer = encoder.write_header().unwrap();
+        let expected = [35, 87, 129, alpha];
+        let len = if kind == png::ColorType::Rgb { 3 } else { 4 };
+        writer.write_image_data(&expected[..len]).unwrap();
+        writer.finish().unwrap();
+        assert_eq!(decode(&path).unwrap().rgba(), expected);
+    }
+}
+
+// Keep dimensions keyed by the PNG files in the book's temporary folder.
 #[derive(Default)]
 pub(crate) struct DiagramCache {
     folder: PathBuf,
-    loading: Option<PathBuf>,
+    loading: Option<Pending>,
     sizes: HashMap<PathBuf, Option<(u32, u32)>>,
     expanded: Option<PathBuf>,
     zoom: f32,
     offset: (f32, f32),
-    drag: Option<gpui::Point<gpui::Pixels>>,
 }
 
 // Keep the image point under the pointer fixed until an edge reaches the frame.
@@ -50,14 +113,34 @@ impl Reader {
         Some(path)
     }
 
-    pub(super) fn prepare_diagram(&mut self, cx: &mut Context<Self>) {
-        if self.panel != Panel::Read && !(self.panel == Panel::Explain && self.tutor.diagram) {
-            return;
+    pub(crate) fn prepare_diagram(&mut self, tx: &mut Tx) -> bool {
+        let cache = &mut self.diagram_cache;
+        let mut changed = false;
+        if let Some((path, rx)) = cache.loading.take() {
+            match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => {
+                    cache.loading = Some((path, rx));
+                    tx.wake_after(Duration::from_millis(16));
+                    return false;
+                }
+                result => {
+                    if path.parent() == Some(cache.folder.as_path()) {
+                        cache.sizes.insert(path, result.ok().flatten());
+                        changed = true;
+                    }
+                }
+            }
         }
-        let Some(book) = &self.book else { return };
+        if self.panel != Panel::Read && !(self.panel == Panel::Explain && self.tutor.diagram) {
+            cache.expanded = None;
+            return changed;
+        }
         let Some(path) = self.figure_key() else {
             self.diagram_cache.expanded = None;
-            return;
+            return changed;
+        };
+        let Some(book) = &self.book else {
+            return changed;
         };
         let cache = &mut self.diagram_cache;
         if cache.folder != book.temp.path() {
@@ -67,54 +150,37 @@ impl Reader {
         if cache.expanded.as_ref() != Some(&path) {
             cache.expanded = None;
         }
-        // Coalesce rapid passage changes instead of queuing every skipped page.
-        if cache.loading.is_some() || cache.sizes.contains_key(&path) {
-            return;
+        if cache.sizes.contains_key(&path) {
+            return changed;
         }
         let Some(figure) = book.diagram().cloned() else {
-            return;
+            return changed;
         };
         let bytes = book.data.clone();
         let password = book.password.clone();
-        let target = path.clone();
-        cache.loading = Some(path.clone());
-        let (tx, rx) = async_channel::bounded(1);
+        let (sender, rx) = mpsc::channel();
+        cache.loading = Some((path.clone(), rx));
         std::thread::spawn(move || {
             let size = figure
-                .render(&bytes, &password, &target)
+                .render(&bytes, &password, &path)
                 .ok()
                 .filter(|(w, h)| *w > 0 && *h > 0);
-            let _ = tx.send_blocking(size);
+            let _ = sender.send(size);
         });
-        cx.spawn(async move |this, cx| {
-            let size = rx.recv().await.ok().flatten();
-            let _ = this.update(cx, |r, cx| {
-                let cache = &mut r.diagram_cache;
-                cache.loading = None;
-                if path.parent() == Some(cache.folder.as_path()) {
-                    cache.sizes.insert(path, size);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        tx.wake_after(Duration::from_millis(16));
+        changed
     }
 
-    pub(super) fn diagram_view(
-        &self,
-        cx: &Context<Self>,
-        width: gpui::Pixels,
-        explaining: bool,
-    ) -> Div {
-        let Some(book) = &self.book else { return div() };
+    pub(super) fn diagram_view(&self, cx: &Cx<Self>, width: f32, explaining: bool) -> El {
+        let Some(book) = &self.book else { return el() };
         let Some(figure) = book.diagram() else {
-            return div();
+            return el();
         };
         let Some(path) = self.figure_key() else {
-            return div();
+            return el();
         };
         let (_, _, _, ink, muted, accent, _) = PALETTES[self.s.theme];
-        let mut body = col().w(width).gap_2();
+        let mut body = col().w(width).gap(8.);
         let label = if explaining {
             "Original image".to_owned()
         } else {
@@ -123,33 +189,32 @@ impl Reader {
         match self.diagram_cache.sizes.get(&path) {
             Some(Some((w, h))) => {
                 let ratio = *w as f32 / *h as f32;
-                let w = f32::from(width).min(if explaining { 160. } else { 235. } * ratio);
+                let w = width.min(if explaining { 160. } else { 235. } * ratio);
                 let cue = if !explaining && figure.page == book.current().page {
                     "Enlarge".to_owned()
                 } else {
                     format!("{label}   ·   Enlarge")
                 };
                 body = body.child(
-                    div()
-                        .id("diagram-zoom")
-                        .flex()
-                        .flex_col()
+                    rune::col()
+                        .key("diagram-zoom")
+                        .label("Enlarge image")
                         .items_center()
                         .w(width)
-                        .flex_shrink_0()
-                        .gap_1()
-                        .cursor_pointer()
-                        .child(img(path.clone()).w(px(w)).h(px(w / ratio)).flex_shrink_0())
+                        .gap(4.)
+                        .cursor(Cursor::Pointer)
+                        .child(source_image(&path, w, w / ratio))
                         .child(
-                            row()
-                                .gap_1()
+                            rune::row()
+                                .items_center()
+                                .gap(4.)
                                 .child(icon("maximize-2", accent, 16.))
                                 .child(text(cue, 14., accent)),
                         )
-                        .on_click(cx.listener(move |r, _, _, cx| {
+                        .on_press(move |r: &mut Reader, tx: &mut Tx| {
                             r.diagram_cache.expanded = Some(path.clone());
-                            r.lightbox_key("0", cx);
-                        })),
+                            r.lightbox_key("0", tx);
+                        }),
                 );
             }
             Some(None) => {
@@ -178,7 +243,7 @@ impl Reader {
             && !figure.caption.is_empty()
             && !book.current().text.contains(&figure.caption)
         {
-            body = body.child(text(&figure.caption, 16., ink).text_center());
+            body = body.child(text(&figure.caption, 16., ink));
         }
         if !explaining {
             body = body.child(row().justify_center().child(self.btn(
@@ -193,202 +258,156 @@ impl Reader {
 }
 
 impl Reader {
-    pub(crate) fn lightbox_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn lightbox_key(&mut self, key: &str, _tx: &mut Tx) -> bool {
         let cache = &mut self.diagram_cache;
         if cache.expanded.is_none() {
             return false;
         }
         let old = cache.zoom;
         match key {
-            "escape" => cache.expanded = None,
+            "escape" | "Escape" => cache.expanded = None,
             "0" => cache.zoom = 1.,
             "+" | "=" | "add" => cache.zoom = (cache.zoom + 0.5).min(4.),
             "-" | "subtract" => cache.zoom = (cache.zoom - 0.5).max(1.),
             _ => return true,
         }
-        cache.drag = None;
+
         if cache.zoom == 1. || old <= 0. {
             cache.offset = (0., 0.)
         } else {
             let scale = cache.zoom / old;
             cache.offset = (cache.offset.0 * scale, cache.offset.1 * scale);
         }
-        cx.notify();
+
         true
     }
 
-    pub(super) fn lightbox(
-        &self,
-        cx: &Context<Self>,
-        viewport: gpui::Size<gpui::Pixels>,
-    ) -> Option<Div> {
-        use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, ScrollWheelEvent};
+    pub(super) fn lightbox(&self, _cx: &Cx<Self>, viewport: (f32, f32)) -> Option<El> {
         let cache = &self.diagram_cache;
         let path = cache.expanded.as_ref()?;
         let &(iw, ih) = cache.sizes.get(path)?.as_ref()?;
         let figure = self.book.as_ref()?.diagram()?;
         let (_, _, surface, ink, _, accent, soft) = PALETTES[self.s.theme];
-        let frame_w = (f32::from(viewport.width) - 32.).max(1.);
-        let frame_h = (f32::from(viewport.height) - 96.).max(1.);
+        let frame_w = (viewport.0 - 32.).max(1.);
+        let frame_h = (viewport.1 - 96.).max(1.);
         let scale = (frame_w / iw as f32).min(frame_h / ih as f32) * cache.zoom;
         let (w, h) = (iw as f32 * scale, ih as f32 * scale);
         let (mx, my) = (((w - frame_w) / 2.).max(0.), ((h - frame_h) / 2.).max(0.));
         let x = (frame_w - w) / 2. + cache.offset.0.clamp(-mx, mx);
         let y = (frame_h - h) / 2. + cache.offset.1.clamp(-my, my);
         let control = |symbol: &'static str, key: &'static str, label: &'static str| {
-            div()
-                .id(symbol)
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .rounded_full()
-                .px_3()
-                .h(px(42.))
-                .bg(rgb(soft))
-                .hover(move |s| s.border_1().border_color(rgb(accent)))
+            let mut button = rune::row()
+                .key(symbol)
+                .cursor(Cursor::Pointer)
+                .center()
+                .gap(8.)
+                .radius(21.)
+                .px(12.)
+                .h(42.)
+                .fill(rgb(soft))
+                .hover(rgb(surface))
                 .child(icon(symbol, accent, 20.))
-                .when(!label.is_empty(), |d| d.child(text(label, 15., ink)))
-                .on_click(cx.listener(move |r, _, _, cx| {
-                    r.lightbox_key(key, cx);
-                }))
+                .label(if label.is_empty() { symbol } else { label })
+                .on_press(move |r: &mut Reader, tx: &mut Tx| {
+                    r.lightbox_key(key, tx);
+                });
+            if !label.is_empty() {
+                button = button.child(text(label, 15., ink));
+            }
+            button
         };
-        let toolbar = row()
-            .flex_nowrap()
-            .absolute()
-            .top(px(10.))
-            .left(px(16.))
-            .w(px(frame_w))
-            .h(px(54.))
-            .px_3()
-            .rounded_full()
-            .bg(rgb(surface))
+        let toolbar = rune::row()
+            .gap(8.)
+            .items_center()
+            .absolute(16., 10.)
+            .size(frame_w, 54.)
+            .px(12.)
+            .radius(27.)
+            .fill(rgb(surface))
+            .hit()
             .child(
                 metadata(
                     format!("{}    ·    Page {}", figure.label, figure.page + 1),
                     17.,
                     ink,
                 )
-                .flex_1(),
+                .grow(1.),
             )
             .child(control("zoom-out", "-", ""))
-            .child(
-                metadata(format!("{:.0}%", cache.zoom * 100.), 16., ink)
-                    .w(px(54.))
-                    .text_center(),
-            )
+            .child(metadata(format!("{:.0}%", cache.zoom * 100.), 16., ink).w(54.))
             .child(control("zoom-in", "+", ""))
             .child(control("rotate-ccw", "0", "Fit"))
             .child(control("x", "escape", "Close"));
-        let photo = div()
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .w(px(w))
-            .h(px(h))
-            .when(cache.zoom > 1., |d| {
-                d.cursor(if cache.drag.is_some() {
-                    gpui::CursorStyle::ClosedHand
-                } else {
-                    gpui::CursorStyle::OpenHand
-                })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|r, e: &MouseDownEvent, _, cx| {
-                        r.diagram_cache.drag = Some(e.position);
-                        cx.notify();
-                    }),
-                )
+        let photo = source_image(path, w, h).absolute(x, y);
+        let mut canvas = el()
+            .key("lightbox-canvas")
+            .absolute(16., 80.)
+            .size(frame_w, frame_h)
+            .clip_rounded(0.)
+            .child(photo)
+            .on_wheel(move |r: &mut Reader, e: rune::WheelEvent, _tx: &mut Tx| {
+                let c = &mut r.diagram_cache;
+                let next = (c.zoom * (e.dy / 180.).exp()).clamp(1., 4.);
+                if next != c.zoom {
+                    let ratio = next / c.zoom;
+                    c.offset = (
+                        anchored_offset(c.offset.0, e.x - frame_w / 2., w, frame_w, ratio),
+                        anchored_offset(c.offset.1, e.y - frame_h / 2., h, frame_h, ratio),
+                    );
+                    c.zoom = next;
+                }
+                true
+            });
+        if cache.zoom > 1. {
+            canvas = canvas.cursor(Cursor::Grab).on_drag(
+                move |r: &mut Reader, d: &mut rune::Drag, _tx: &mut Tx| {
+                    let c = &mut r.diagram_cache;
+                    if matches!(d.phase, rune::Phase::Down) {
+                        d.set_data_xy([c.offset.0.clamp(-mx, mx), c.offset.1.clamp(-my, my)]);
+                    }
+                    let [start_x, start_y] = d.data_xy();
+                    c.offset = (
+                        (start_x + d.dx).clamp(-mx, mx),
+                        (start_y + d.dy).clamp(-my, my),
+                    );
+                    if d.cancelled() {
+                        c.offset = (start_x, start_y);
+                    }
+                },
+            );
+        }
+        let mut overlay = el()
+            .key("figure-overlay")
+            .modal(false, |r: &mut Reader| r.diagram_cache.expanded = None)
+            .key_layer(|r: &mut Reader, e, tx| match &e.key {
+                rune::Key::Text(key) => r.lightbox_key(key, tx),
+                rune::Key::Escape => r.lightbox_key("escape", tx),
+                _ => false,
             })
-            .child(img(path.clone()).size_full());
-        Some(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .occlude()
-                .bg(gpui::rgba(0x0c1219ed))
-                .on_scroll_wheel(cx.listener(move |r, e: &ScrollWheelEvent, _, cx| {
-                    cx.stop_propagation();
-                    let dy = f32::from(e.delta.pixel_delta(px(16.)).y);
-                    let c = &mut r.diagram_cache;
-                    let next = (c.zoom * (dy / 180.).exp()).clamp(1., 4.);
-                    if next != c.zoom {
-                        let ratio = next / c.zoom;
-                        let px = f32::from(e.position.x) - 16. - frame_w / 2.;
-                        let py = f32::from(e.position.y) - 80. - frame_h / 2.;
-                        c.offset = (
-                            anchored_offset(c.offset.0, px, w, frame_w, ratio),
-                            anchored_offset(c.offset.1, py, h, frame_h, ratio),
-                        );
-                        c.zoom = next;
-                        cx.notify();
-                    }
-                }))
-                .on_mouse_move(cx.listener(move |r, e: &MouseMoveEvent, _, cx| {
-                    let c = &mut r.diagram_cache;
-                    if !e.dragging() {
-                        c.drag = None;
-                        return;
-                    }
-                    if let Some(last) = c.drag {
-                        c.offset.0 = (c.offset.0.clamp(-mx, mx) + f32::from(e.position.x - last.x))
-                            .clamp(-mx, mx);
-                        c.offset.1 = (c.offset.1.clamp(-my, my) + f32::from(e.position.y - last.y))
-                            .clamp(-my, my);
-                        c.drag = Some(e.position);
-                        cx.notify();
-                    }
-                }))
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|r, _, _, cx| {
-                        if r.diagram_cache.drag.take().is_some() {
-                            cx.notify()
-                        }
+            .absolute(0., 0.)
+            .size(viewport.0, viewport.1)
+            .hit()
+            .fill(rgb(0x0c1219).alpha(0.93))
+            .child(canvas);
+        for (i, (left, top, width, height)) in [
+            (0., 0., viewport.0, 80. + y.max(0.)),
+            (0., 80. + (y + h).min(frame_h), viewport.0, 16. + y.max(0.)),
+            (0., 80., 16. + x.max(0.), frame_h),
+            (16. + (x + w).min(frame_w), 80., 16. + x.max(0.), frame_h),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            overlay = overlay.child(
+                el().key(format!("dismiss-figure-{i}"))
+                    .absolute(left, top)
+                    .size(width, height)
+                    .wheel_passes_below()
+                    .on_press(|r: &mut Reader, tx: &mut Tx| {
+                        r.lightbox_key("escape", tx);
                     }),
-                )
-                // Backdrop hit areas exclude the image without occluding its drag or wheel events.
-                .children(
-                    [
-                        (0., 64., frame_w + 32., 16. + y.max(0.)),
-                        (
-                            0.,
-                            80. + (y + h).min(frame_h),
-                            frame_w + 32.,
-                            16. + y.max(0.),
-                        ),
-                        (0., 80., 16. + x.max(0.), frame_h),
-                        (16. + (x + w).min(frame_w), 80., 16. + x.max(0.), frame_h),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (left, top, width, height))| {
-                        div()
-                            .id(("lightbox-background", i))
-                            .absolute()
-                            .left(px(left))
-                            .top(px(top))
-                            .w(px(width))
-                            .h(px(height))
-                            .on_click(cx.listener(|r, _, _, cx| {
-                                r.lightbox_key("escape", cx);
-                            }))
-                    }),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(16.))
-                        .top(px(80.))
-                        .w(px(frame_w))
-                        .h(px(frame_h))
-                        .overflow_hidden()
-                        .child(photo),
-                )
-                .child(toolbar.occlude()),
-        )
+            );
+        }
+        Some(overlay.child(toolbar))
     }
 }

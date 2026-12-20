@@ -1,13 +1,11 @@
-use gpui::{AssetSource, SharedString};
-use std::borrow::Cow;
-
-pub struct Lucide;
+use rune::{Color, El, Icon, OwnedIcon};
+use std::cell::RefCell;
 
 // Compile the reader's symbols into the EXE so it works from any folder.
 macro_rules! symbols {
     ($($name:literal),* $(,)?) => {
-        const ICONS: &[(&str, &[u8])] = &[
-            $(($name, include_bytes!(concat!("../assets/lucide/", $name, ".svg"))),)*
+        static ICONS: &[Icon] = &[
+            $(Icon::svg($name, include_str!(concat!("../assets/lucide/", $name, ".svg"))),)*
         ];
     };
 }
@@ -65,29 +63,59 @@ symbols![
     "zoom-out",
 ];
 
-impl AssetSource for Lucide {
-    fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
-        Ok(ICONS
-            .iter()
-            .find(|(name, _)| *name == path)
-            .map(|(_, bytes)| Cow::Borrowed(*bytes)))
+pub fn icon(name: &'static str, ink: u32, size: f32) -> El {
+    match ICONS.iter().find(|symbol| symbol.name == name) {
+        Some(symbol) => rune::icon(symbol, size).color(Color::srgb(ink)),
+        None => rune::el().size(size, size),
     }
+}
 
-    fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
-        Ok(ICONS
-            .iter()
-            .filter(|(name, _)| name.starts_with(path))
-            .map(|(name, _)| SharedString::from(*name))
-            .collect())
+pub fn logo_svg(theme: usize) -> String {
+    let (_, _, surface, _, _, accent, soft) = crate::model::PALETTES[theme];
+    include_str!("../assets/folioquest.svg")
+        .replace("#0c5149", &format!("#{accent:06x}"))
+        .replace("#fff9e9", &format!("#{surface:06x}"))
+        .replace("#b3e7d4", &format!("#{soft:06x}"))
+        .replace("#ffbc55", &format!("#{surface:06x}"))
+}
+
+pub fn logo(svg: String, size: f32) -> El {
+    // Keep the handle stable across renders so Rune can reuse its rasterized icon.
+    thread_local! {
+        static LOGO: RefCell<Option<OwnedIcon>> = const { RefCell::new(None) };
     }
+    LOGO.with_borrow_mut(|cached| {
+        if let Some(mark) = cached.as_ref().filter(|mark| mark.body() == svg) {
+            return rune::icon(mark, size);
+        }
+        let mark = cached.insert(OwnedIcon::svg("folioquest", svg));
+        rune::icon(&*mark, size)
+    })
 }
 
 #[test]
 fn embedded_lucide_assets() {
-    for (name, _) in ICONS {
-        let data = Lucide.load(name).unwrap().unwrap();
-        let xml = std::str::from_utf8(&data).unwrap();
-        assert!(xml.contains("<svg") && xml.contains("</svg>"), "{name}");
+    for symbol in ICONS {
+        assert_eq!(
+            symbol.view_box(),
+            Some([0., 0., 24., 24.]),
+            "{}",
+            symbol.name
+        );
+        assert!(symbol.body.contains("currentColor"), "{}", symbol.name);
     }
-    assert!(Lucide.load("missing").unwrap().is_none());
+}
+
+#[test]
+fn themed_logo_preserves_rgb_channels() {
+    for (i, &(_, _, surface, _, _, accent, soft)) in crate::model::PALETTES.iter().enumerate() {
+        let svg = logo_svg(i);
+        for expected in [surface, accent, soft] {
+            assert!(svg.contains(&format!("#{expected:06x}")));
+        }
+        assert_eq!(
+            OwnedIcon::svg("folioquest", svg).view_box(),
+            Some([0., 0., 128., 128.])
+        );
+    }
 }

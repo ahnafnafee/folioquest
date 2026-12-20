@@ -39,7 +39,7 @@ The library shows 24 papers per page. Tap the page count to jump to a page. Tap 
 Start the FolioQuest library bridge on your PC. Choose one route.
 
 - **Tailscale** requires both devices on the same tailnet. The app accepts Tailscale IPv4 addresses on port 47836. HTTP relies on the Tailscale tunnel for transport security. Debug builds also accept 10.0.2.2 on that port for emulator tests.
-- **OpenTunnel** is optional and routes library traffic through the tunnel provider. Keep the tunnel active. Paste the full link in the form `https://<route>.<id>.opentunnel.xyz#<token>` with lowercase hostname labels and no explicit port, slash, path or query. HTTPS uses port 443.
+- **OpenTunnel** starts from **Library → OpenTunnel** in the Windows reader. Confirm the folder and choose **Show QR and code**. OpenTunnel is optional and routes library traffic through the tunnel provider. Keep the tunnel active. Paste the full link in the form `https://<route>.<id>.opentunnel.xyz#<token>` with lowercase hostname labels and no explicit port, slash, path or query. HTTPS uses port 443.
 
 Tap **PC library** and choose **Scan QR** to scan the code shown on the PC. Google Play services handles scanning without giving FolioQuest camera access. If the scanner is unavailable, paste the link and tap **Check link**. Confirm the displayed address matches the PC, then tap **Connect**. Filter titles and tap one to download that PDF. Keep the PC awake to open other papers. The app refuses redirects and never switches routes automatically. To change routes, use **Disconnect PC**, then pair again. This removes the stored link and leaves recent papers available offline.
 
@@ -47,7 +47,17 @@ The pairing link contains a bearer credential. Keep it private. The app stores i
 
 ## Build
 
-From this folder, use JDK 17, Android SDK platform 36 and build tools 36, and run `./gradlew.bat assembleDebug` on Windows. The APK appears at `build/outputs/apk/debug/FolioQuest-debug.apk`. The Gradle task copies the icon, Google Sans font and accompanying notice from the repository's assets directory.
+Use JDK 17, Android SDK platform 36, build tools 36, NDK 29.0.13599879 and rustup. From this folder on Windows, run the following commands.
+
+```powershell
+rustup toolchain install 1.99.1 --profile minimal --target aarch64-linux-android,x86_64-linux-android
+cargo +1.99.1 test --locked --manifest-path rune/Cargo.toml --target-dir ../target/android-rune
+./gradlew.bat assembleDebug
+```
+
+The APK appears at `build/outputs/apk/debug/FolioQuest-debug.apk`. Gradle builds the pinned Rune dependency and bundles arm64-v8a and x86_64 in one APK. The first build needs network access for uncached dependencies.
+
+The app uses Rune element trees and the Rune layout engine through JNI. Rust declares the home screen, passage and original-page reader, navigation, reading tools, text settings, pairing and recall. For dynamic screens such as the PC library, recent papers, themes, figures and explanations, Java supplies the live controls and Rune lays out the rows and columns. Android draws the widgets and handles accessibility, text selection, the keyboard, scrolling, zoom gestures, system pickers, PDF rendering, storage and connections.
 
 Run the offline pairing and passage checks in PowerShell from this folder.
 

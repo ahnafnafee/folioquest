@@ -4,14 +4,13 @@ $ProgressPreference = 'SilentlyContinue'
 Set-Location (Split-Path -Parent $PSScriptRoot)
 if (![Environment]::Is64BitOperatingSystem) { throw 'An x64 Windows system is required.' }
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
-if (!(Get-Command cargo.exe -ErrorAction SilentlyContinue)) { throw 'Install Rust stable for Windows MSVC from https://rustup.rs and restart Build.cmd.' }
-if (!($env:GPUI_FXC_PATH -and (Test-Path $env:GPUI_FXC_PATH))) {
-  $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
-  $fxc = Get-ChildItem "$kits\*\x64\fxc.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
-  if (!$fxc) { throw 'Install Visual Studio Build Tools with Desktop development with C++ and Windows 11 SDK (includes x64 fxc.exe).' }
-  $env:GPUI_FXC_PATH = $fxc.FullName
-}
+if (!(Get-Command rustup.exe -ErrorAction SilentlyContinue)) { throw 'Install Rust for Windows MSVC from https://rustup.rs and restart Build.cmd.' }
 $target = 'x86_64-pc-windows-msvc'
+# Resolve the checkout's toolchain before downloading the PDF runtime.
+rustc --version
+if ($LASTEXITCODE) { throw 'Could not activate the Rust toolchain in rust-toolchain.toml.' }
+rustup target add $target
+if ($LASTEXITCODE) { throw 'Could not install the Windows x64 MSVC target.' }
 $env:CARGO_TARGET_DIR = Join-Path $PWD 'target'
 $dest = Join-Path $PWD 'dist\FolioQuest'
 New-Item -Path $dest -ItemType Directory -Force | Out-Null
@@ -36,12 +35,8 @@ Get-ChildItem "$cache\runtime" -File -Recurse | Where-Object { $_.FullName -matc
   $rel=$_.FullName.Substring("$cache\runtime\".Length).Replace('\','_')
   Copy-Item $_.FullName (Join-Path $lic $rel) -Force
 }
-if (!(Test-Path 'Cargo.lock')) {
- cargo generate-lockfile
- if ($LASTEXITCODE) { throw 'Cargo dependency resolution failed.' }
-}
 $env:FOLIO_TEST_DLL = Join-Path $dest 'pdfium.dll'
-Write-Host 'Compiling and running native tests. The first build can take a while.'
+Write-Host 'Compiling the Rune reader and running native tests. The first build can take a while.'
 cargo test --locked --release --target $target --jobs 3
 if ($LASTEXITCODE) {throw 'Tests failed. Review Cargo output.'}
 cargo build --locked --release --target $target --jobs 3

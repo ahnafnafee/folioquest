@@ -2,7 +2,7 @@ use super::*;
 use crate::library::{self, Field, PAGE};
 
 impl Reader {
-    pub(super) fn library_view(&self, cx: &Context<Self>, width: gpui::Pixels) -> Div {
+    pub(super) fn library_view(&self, cx: &rune::Cx<Self>, width: f32) -> rune::El {
         use Cmd::*;
         let (_, _, surface, ink, muted, accent, soft) = PALETTES[self.s.theme];
         let matches = self.library_results();
@@ -24,10 +24,10 @@ impl Reader {
             folder
         };
         let intro = col()
-            .rounded(px(24.))
-            .bg(rgb(TINT[self.s.theme]))
-            .p_4()
-            .gap_2()
+            .radius(24.)
+            .fill(rgb(TINT[self.s.theme]))
+            .padding(16.)
+            .gap(8.)
             .child(
                 row()
                     .justify_between()
@@ -36,7 +36,8 @@ impl Reader {
                         26.,
                         ink,
                     ))
-                    .child(text(folder, 14., muted).min_w(px(0.)).flex_1().truncate())
+                    .child(text(folder, 14., muted).min_w(0.).grow(1.).truncate())
+                    .child(self.btn(cx, "OpenTunnel", OpenTunnel, false))
                     .child(self.btn(cx, "Change folder", Folder, false)),
             )
             .child(text(
@@ -53,7 +54,7 @@ impl Reader {
                 ink,
             ))
             .child(self.edit_field(cx));
-        let mut body = col().w(width).gap_2().child(intro);
+        let mut body = col().w(width).gap(8.).child(intro);
         if count == 0 {
             return body.child(text(
                 if searching {
@@ -66,64 +67,67 @@ impl Reader {
             ));
         }
 
-        let compact = width < px(750.);
+        let compact = width < 750.;
         let pager = || {
-            row()
-                .when(page > 1, |d| {
-                    d.child(self.btn(
+            let mut nav = row();
+            if page > 1 {
+                nav = nav.child(
+                    self.btn(
                         cx,
                         if compact { "←" } else { "← Previous" },
-                        Browse(self.offset - PAGE),
+                        Browse(self.offset.saturating_sub(PAGE)),
                         false,
-                    ))
-                })
-                .child(self.btn(
-                    cx,
-                    format!("Page {page} of {pages}"),
-                    Section("Page"),
-                    self.section == Some("Page"),
-                ))
-                .when(page < pages, |d| {
-                    d.child(self.btn(
+                    )
+                    .label("Previous page"),
+                );
+            }
+            nav = nav.child(self.btn(
+                cx,
+                format!("Page {page} of {pages}"),
+                Section("Page"),
+                self.section == Some("Page"),
+            ));
+            if page < pages {
+                nav = nav.child(
+                    self.btn(
                         cx,
                         if compact { "→" } else { "Next →" },
                         Browse(self.offset + PAGE),
                         false,
-                    ))
-                })
+                    )
+                    .label("Next page"),
+                );
+            }
+            nav
         };
-        let sorting = row()
-            .child(text("Sort by", 14., muted))
-            .child(self.btn(
+        let mut sorting = row().child(text("Sort by", 14., muted)).child(self.btn(
+            cx,
+            sort.field.label(),
+            Section("Sort"),
+            self.section == Some("Sort"),
+        ));
+        if sort.field != Field::Relevance {
+            sorting = sorting.child(self.btn(
                 cx,
-                sort.field.label(),
-                Section("Sort"),
-                self.section == Some("Sort"),
-            ))
-            .when(sort.field != Field::Relevance, |d| {
-                d.child(self.btn(
-                    cx,
-                    if sort.ascending {
-                        "Ascending"
-                    } else {
-                        "Descending"
-                    },
-                    SortLibrary(library::Sort {
-                        ascending: !sort.ascending,
-                        ..sort
-                    }),
-                    false,
-                ))
-            });
-        body = body.child(
-            row()
-                .w_full()
-                .justify_between()
-                .child(sorting)
-                .when(pages > 1, |d| d.child(pager())),
-        );
+                if sort.ascending {
+                    "Ascending"
+                } else {
+                    "Descending"
+                },
+                SortLibrary(library::Sort {
+                    ascending: !sort.ascending,
+                    ..sort
+                }),
+                false,
+            ));
+        }
+        let mut controls = row().w_full().flex_wrap().justify_between().child(sorting);
+        if pages > 1 {
+            controls = controls.child(pager());
+        }
+        body = body.child(controls);
         if self.section == Some("Sort") {
-            let mut choices = row();
+            let mut choices = row().w_full().flex_wrap();
             for field in Field::ALL {
                 if library::available(field, &self.papers, searching) {
                     choices = choices.child(self.btn(
@@ -140,7 +144,7 @@ impl Reader {
             }
             body = body.child(choices);
         } else if self.section == Some("Page") && pages > 1 {
-            let mut choices = row();
+            let mut choices = row().w_full().flex_wrap();
             for n in 1..=pages {
                 choices =
                     choices.child(self.btn(cx, n.to_string(), Browse((n - 1) * PAGE), n == page));
@@ -160,39 +164,46 @@ impl Reader {
             if let Some(venue) = &paper.venue {
                 details.push(venue.clone());
             }
-            let info_width = width - px(if paper.number.is_some() { 108. } else { 66. });
-            let mut info = col().gap_1().flex_1().min_w(px(0.)).child(
+            let mut info = col().gap(4.).grow(1.).min_w(0.).child(
                 text(&paper.title, 17., ink)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .whitespace_normal(),
+                    .font(rune::TextStyle::new(17., 600.))
+                    .wrap_anywhere(),
             );
             if !details.is_empty() {
                 info = info.child(
                     text(details.join("   ·   "), 14., muted)
-                        .w(info_width)
+                        .w_full()
                         .truncate(),
                 );
             }
+            let mut entry = rune::row()
+                .key(format!("paper-{n}"))
+                .label(paper.title.clone())
+                .items_center()
+                .w_full()
+                .gap(12.)
+                .radius(16.)
+                .px(16.)
+                .py(12.)
+                .fill(rgb(surface))
+                .cursor(rune::Cursor::Pointer)
+                .hover_fill(rgb(soft))
+                .press_fill(rgb(TINT[self.s.theme]));
+            if let Some(value) = paper.number {
+                entry = entry.child(metadata(value.to_string(), 14., accent).min_w(34.));
+            }
             body = body.child(
-                row()
-                    .id(("paper", n))
-                    .w_full()
-                    .flex_nowrap()
-                    .gap_3()
-                    .rounded(px(16.))
-                    .px_4()
-                    .py_3()
-                    .bg(rgb(surface))
-                    .cursor_pointer()
-                    .hover(move |d| d.bg(rgb(soft)))
-                    .when_some(paper.number, |d, value| {
-                        d.child(metadata(value.to_string(), 14., accent).min_w(px(34.)))
-                    })
+                entry
                     .child(info)
                     .child(icon("chevron-right", accent, 18.))
-                    .on_click(cx.listener(move |r, _, _, cx| r.action(File(path.clone()), cx))),
+                    .on_press(move |r: &mut Self, tx: &mut rune::Tx| {
+                        r.action(File(path.clone()), tx)
+                    }),
             );
         }
-        body.when(pages > 1, |d| d.child(row().justify_end().child(pager())))
+        if pages > 1 {
+            body = body.child(row().w_full().justify_end().child(pager()));
+        }
+        body
     }
 }

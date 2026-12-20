@@ -19,11 +19,8 @@ mod vision;
 mod windows_icon;
 
 use book::Book;
-use gpui::{
-    App, Application, Bounds, Context, FocusHandle, KeyDownEvent, Timer, WindowBounds,
-    WindowOptions, prelude::*, px, size,
-};
 use model::*;
+use rune::{AppSpec, Key, KeyEvent, Tx};
 use std::{cell::Cell, path::PathBuf, process::Child, time::Duration};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Panel {
@@ -56,6 +53,7 @@ enum Action {
     Browse(usize),
     SortLibrary(library::Sort),
     Folder,
+    OpenTunnel,
     Library,
     Restart,
     Continue,
@@ -98,13 +96,14 @@ struct Reader {
     tutor: explain::Session,
     tutor_origin: Panel,
     recall_draft: String,
-    logos: [std::sync::Arc<gpui::Image>; PALETTES.len()],
+    work: Option<async_channel::Receiver<anyhow::Result<Work>>>,
+    tutor_pending: Option<tutor::Pending>,
+    started: bool,
     #[cfg(windows)]
     window_icon: windows_icon::WindowIcon,
     offset: usize,
     papers: Vec<library::Paper>,
     removed: Option<history::Removed>,
-    focus: FocusHandle,
     book: Option<Book>,
     s: Settings,
     panel: Panel,
@@ -118,7 +117,7 @@ struct Reader {
     return_at: Option<(usize, usize)>,
     visible: bool,
     section: Option<&'static str>,
-    tick: u64,
+    deadline: Option<std::time::Instant>,
     word: usize,
     running: bool,
     speech: Option<Child>,
@@ -164,7 +163,7 @@ fn front_matter_is_readable_but_does_not_count_toward_recall() {
 }
 
 impl Reader {
-    fn new(focus: FocusHandle) -> Self {
+    fn new() -> Self {
         let mut s: Settings = system::load(&system::home().join("preferences.json"));
         s.explainer.normalize();
         s.font %= FONTS.len();
@@ -184,13 +183,14 @@ impl Reader {
             tutor: Default::default(),
             tutor_origin: Panel::Read,
             recall_draft: String::new(),
-            logos: std::array::from_fn(view::theme_logo),
+            work: None,
+            tutor_pending: None,
+            started: false,
             #[cfg(windows)]
             window_icon: Default::default(),
             offset: 0,
             papers: vec![],
             removed: None,
-            focus,
             book: None,
             s,
             panel: Panel::Read,
@@ -204,7 +204,7 @@ impl Reader {
             return_at: None,
             visible: false,
             section: None,
-            tick: 0,
+            deadline: None,
             word: 0,
             running: false,
             speech: None,
@@ -212,7 +212,7 @@ impl Reader {
         }
     }
     fn stop(&mut self) {
-        self.tick += 1;
+        self.deadline = None;
         self.running = false;
         if let Some(mut child) = self.speech.take() {
             let _ = child.kill();
@@ -237,7 +237,7 @@ impl Reader {
     }
     fn task(
         &mut self,
-        cx: &mut Context<Self>,
+        cx: &mut Tx,
         msg: &str,
         job: impl FnOnce() -> anyhow::Result<Work> + Send + 'static,
     ) {
@@ -247,40 +247,114 @@ impl Reader {
         std::thread::spawn(move || {
             let _ = tx.send_blocking(job());
         });
-        cx.spawn(async move|this,cx|{
- let result=rx.recv().await.unwrap_or_else(|_|Err(anyhow::anyhow!("Background operation stopped.")));
- let _=this.update(cx,|r,cx|{
- r.busy=false;r.status.clear();
- match result{
- Ok(Work::Open(mut b))=>{
- r.passage_selection=Default::default();
- if r.s.mode==3 && !b.save_path.exists(){
- b.journal.at=abstract_start(&b.ps).unwrap_or(0);b.journal.start=b.journal.at;
- }
- r.s.opened(&b.path);
- r.removed=None;
- let missing=b.ps.iter().filter(|p|p.blank).count();
- if missing>0 && !b.current().blank {r.status=format!("{missing} page(s) without text. Use More → Source for OCR.")}
- (r.zoom,r.return_at)=b.journal.resume_view(b.ps.len());
- r.word=0;r.visible=false;r.recall_draft.clear();
- r.book=Some(b);r.panel=Panel::Read;r.preview=None;r.edit.clear();r.pending=None;
- }
- Ok(Work::Preview(path,w,h))=>{r.preview=Some((path,w,h));r.panel=Panel::Source;}
- Ok(Work::Ocr(rows))=>{
- r.passage_selection=Default::default();
- let len=rows.len();
- if let Some(b)=&mut r.book{let page=b.current().page;for(n,t)in rows{b.update_ocr(n,Some(t));}b.journal.at=b.page_start(page);}
- r.return_at=None;r.panel=Panel::Read;r.status=format!("OCR added to {len} page(s). Check names, numbers and equations against Source.");
- }
- Ok(Work::Export)=>{r.panel=Panel::Read;r.status="HTML reading edition saved. Open it to read or print to PDF.".into();}
- Err(e) if e.to_string()=="PASSWORD"=>{r.panel=Panel::Password;r.edit.clear();r.field=Default::default();r.status="Password required or incorrect.".into();}
- Err(e)=>{r.status=shorten(&format!("{e:#}"),320);}
- }
- r.persist();cx.notify();
- });
- }).detach();
+        self.work = Some(rx);
+        cx.wake_after(Duration::from_millis(16));
     }
-    fn library(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+    fn poll(&mut self, _dt: f64, cx: &mut Tx) -> bool {
+        #[cfg(windows)]
+        self.window_icon.sync(self.s.theme);
+        let mut changed = false;
+        if !self.started {
+            self.started = true;
+            if let Some(path) = std::env::args_os()
+                .nth(1)
+                .map(PathBuf::from)
+                .filter(|p| !p.to_string_lossy().starts_with("--"))
+            {
+                if path.is_dir() {
+                    self.library(path, cx);
+                    self.persist();
+                } else {
+                    self.open(path, String::new(), cx);
+                }
+                self.sync_field(cx);
+                changed = true;
+            }
+        }
+        changed |= self.poll_work(cx);
+        changed |= self.poll_clock(cx);
+        changed |= self.poll_tutor(cx);
+        changed |= self.prepare_diagram(cx);
+        changed
+    }
+    fn poll_work(&mut self, cx: &mut Tx) -> bool {
+        let Some(rx) = &self.work else { return false };
+        let result = match rx.try_recv() {
+            Ok(value) => value,
+            Err(async_channel::TryRecvError::Closed) => {
+                Err(anyhow::anyhow!("Background operation stopped."))
+            }
+            Err(async_channel::TryRecvError::Empty) => {
+                cx.wake_after(Duration::from_millis(16));
+                return false;
+            }
+        };
+        self.work = None;
+        let r = self;
+        r.busy = false;
+        r.status.clear();
+        match result {
+            Ok(Work::Open(mut b)) => {
+                r.passage_selection = Default::default();
+                if r.s.mode == 3 && !b.save_path.exists() {
+                    b.journal.at = abstract_start(&b.ps).unwrap_or(0);
+                    b.journal.start = b.journal.at;
+                }
+                r.s.opened(&b.path);
+                r.removed = None;
+                let missing = b.ps.iter().filter(|p| p.blank).count();
+                if missing > 0 && !b.current().blank {
+                    r.status = format!("{missing} page(s) without text. Use More → Source for OCR.")
+                }
+                (r.zoom, r.return_at) = b.journal.resume_view(b.ps.len());
+                r.word = 0;
+                r.visible = false;
+                r.recall_draft.clear();
+                r.book = Some(b);
+                r.panel = Panel::Read;
+                r.preview = None;
+                r.edit.clear();
+                r.pending = None;
+            }
+            Ok(Work::Preview(path, w, h)) => {
+                r.preview = Some((path, w, h));
+                r.panel = Panel::Source;
+            }
+            Ok(Work::Ocr(rows)) => {
+                r.passage_selection = Default::default();
+                let len = rows.len();
+                if let Some(b) = &mut r.book {
+                    let page = b.current().page;
+                    for (n, t) in rows {
+                        b.update_ocr(n, Some(t));
+                    }
+                    b.journal.at = b.page_start(page);
+                }
+                r.return_at = None;
+                r.panel = Panel::Read;
+                r.status = format!(
+                    "OCR added to {len} page(s). Check names, numbers and equations against Source."
+                );
+            }
+            Ok(Work::Export) => {
+                r.panel = Panel::Read;
+                r.status = "HTML reading edition saved. Open it to read or print to PDF.".into();
+            }
+            Err(e) if e.to_string() == "PASSWORD" => {
+                r.panel = Panel::Password;
+                r.edit.clear();
+                r.field = Default::default();
+                r.status = "Password required or incorrect.".into();
+            }
+            Err(e) => {
+                r.status = shorten(&format!("{e:#}"), 320);
+            }
+        }
+        r.persist();
+        r.sync_field(cx);
+        true
+    }
+    fn library(&mut self, dir: PathBuf, cx: &mut Tx) {
         match library::papers(&dir) {
             Ok(paths) => {
                 self.offset = 0;
@@ -299,9 +373,8 @@ impl Reader {
             }
         }
     }
-    fn open(&mut self, path: PathBuf, pass: String, cx: &mut Context<Self>) {
+    fn open(&mut self, path: PathBuf, pass: String, cx: &mut Tx) {
         if self.book.is_some() && !self.persist() {
-            cx.notify();
             return;
         }
         self.tutor.reset();
@@ -311,7 +384,7 @@ impl Reader {
             Ok(Work::Open(Book::open(path, pass)?))
         })
     }
-    fn page_job(&mut self, ocr: Option<bool>, cx: &mut Context<Self>) {
+    fn page_job(&mut self, ocr: Option<bool>, cx: &mut Tx) {
         let Some(b) = &self.book else { return };
         let (bytes, pass, dir, page) = (
             b.data.clone(),
@@ -355,7 +428,7 @@ impl Reader {
             },
         );
     }
-    fn change(&mut self, p: Panel, cx: &mut Context<Self>) {
+    fn change(&mut self, p: Panel, cx: &mut Tx) {
         self.section = None;
         self.recall_draft.clear();
         self.field = Default::default();
@@ -411,56 +484,58 @@ impl Reader {
             self.panel = Panel::Read;
         }
     }
-    fn clock(&mut self, cx: &mut Context<Self>) {
-        let id = self.tick;
-        cx.spawn(async move |this, cx| {
-            loop {
-                let Ok(delay) =
-                    this.update(cx, |v, _| if v.running { 60_000 / v.s.wpm } else { 200 })
-                else {
-                    break;
-                };
-                Timer::after(Duration::from_millis(delay)).await;
-                let ok = this.update(cx, |v, cx| {
-                    if v.tick != id {
-                        return false;
-                    }
-                    if v.running {
-                        let count = v
-                            .book
-                            .as_ref()
-                            .map(|b| b.current().text.split_whitespace().count())
-                            .unwrap_or(0);
-                        if v.word + 1 >= count {
-                            v.running = false
-                        } else {
-                            v.word += 1
-                        }
-                        cx.notify();
-                        return v.running;
-                    }
-                    if let Some(child) = &mut v.speech {
-                        match child.try_wait() {
-                            Ok(None) => return true,
-                            Ok(Some(s)) if s.success() => {}
-                            _ => {
-                                v.status =
-                                    "Speech unavailable. Check installed Windows voices.".into()
-                            }
-                        }
-                        v.speech = None;
-                        cx.notify();
-                    }
-                    false
-                });
-                if !matches!(ok, Ok(true)) {
-                    break;
-                }
-            }
-        })
-        .detach();
+    fn clock(&mut self, cx: &mut Tx) {
+        let delay = Duration::from_millis(if self.running {
+            60_000 / self.s.wpm
+        } else {
+            200
+        });
+        self.deadline = Some(std::time::Instant::now() + delay);
+        cx.wake_after(delay);
     }
-    fn action(&mut self, a: Action, cx: &mut Context<Self>) {
+    fn poll_clock(&mut self, cx: &mut Tx) -> bool {
+        let Some(deadline) = self.deadline else {
+            return false;
+        };
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if !remaining.is_zero() {
+            cx.wake_after(remaining);
+            return false;
+        }
+        self.deadline = None;
+        if self.running {
+            let count = self
+                .book
+                .as_ref()
+                .map_or(0, |b| b.current().text.split_whitespace().count());
+            if self.word + 1 >= count {
+                self.running = false
+            } else {
+                self.word += 1;
+                self.clock(cx)
+            }
+        } else if let Some(child) = &mut self.speech {
+            match child.try_wait() {
+                Ok(None) => {
+                    self.clock(cx);
+                    return false;
+                }
+                Ok(Some(s)) if s.success() => {}
+                _ => self.status = "Speech unavailable. Check installed Windows voices.".into(),
+            }
+            self.speech = None;
+        }
+        true
+    }
+    fn action(&mut self, a: Action, cx: &mut Tx) {
+        let selected = self.selected_passage().is_some();
+        self.apply_action(a, cx);
+        if selected && self.selected_passage().is_none() {
+            cx.clear_text_selection();
+        }
+        self.sync_field(cx);
+    }
+    fn apply_action(&mut self, a: Action, cx: &mut Tx) {
         use Action::*;
         if self.busy {
             return;
@@ -532,7 +607,7 @@ impl Reader {
                     self.diagram_cache = Default::default();
                     self.offset = 0;
                 }
-                cx.notify();
+
                 return;
             }
             Browse(offset) => {
@@ -556,6 +631,14 @@ impl Reader {
                 } else if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                     self.library(dir, cx)
                 }
+            }
+            OpenTunnel => {
+                if self.persist()
+                    && let Err(e) = system::open_tunnel()
+                {
+                    self.status = format!("Could not open phone pairing. {e}");
+                }
+                return;
             }
             Folder => {
                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
@@ -855,34 +938,41 @@ impl Reader {
             }
         }
         self.persist();
-        cx.notify()
     }
-    fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
-        if self.lightbox_key(&e.keystroke.key, cx) {
-            return;
+    pub(crate) fn submit_field(&mut self, cx: &mut Tx) {
+        self.key(
+            &KeyEvent {
+                key: Key::Enter,
+                mods: Default::default(),
+            },
+            cx,
+        );
+    }
+    fn key(&mut self, e: &KeyEvent, cx: &mut Tx) -> bool {
+        let key = match &e.key {
+            Key::Command(c) => c.to_ascii_lowercase().to_string(),
+            Key::Text(t) if t == " " => "space".into(),
+            Key::Text(t) => t.to_ascii_lowercase(),
+            other => format!("{other:?}").to_ascii_lowercase(),
+        };
+        if self.lightbox_key(&key, cx) || self.busy {
+            return true;
         }
-        if self.busy {
-            return;
-        }
-        let k = &e.keystroke;
         if self.panel == Panel::Read && self.selection_key(e, cx) {
-            return;
+            return true;
         }
-        if self.panel == Panel::Explain && self.tutor.editing_selection() && k.key != "escape" {
-            if k.key != "enter" {
+        if self.panel == Panel::Explain && self.tutor.editing_selection() && key != "escape" {
+            if key != "enter" {
                 self.field_key(e, cx);
             }
-            return;
+            return true;
         }
         let editing = matches!(
             self.panel,
             Panel::Find | Panel::Note | Panel::Password | Panel::Library | Panel::Models
         ) || self.tutor.field.is_some()
             || (self.panel == Panel::Recall && !self.visible);
-        if e.is_held && !editing && self.s.mode == 3 {
-            return;
-        }
-        let a = match k.key.as_str() {
+        let a = match key.as_str() {
             "escape" if self.tutor.cancel.is_some() => Action::Tutor(tutor::Command::Cancel),
             "escape"
                 if matches!(self.panel, Panel::Providers | Panel::Models)
@@ -899,8 +989,8 @@ impl Reader {
             }
             "escape" => Action::Show(Panel::Read),
             "enter" if self.panel == Panel::Recall => Action::Reveal,
-            "s" if k.modifiers.control && self.panel == Panel::Note => Action::Go,
-            "s" if k.modifiers.control && !editing && self.book.is_some() => Action::SavePlace,
+            "s" if e.mods.cmd && self.panel == Panel::Note => Action::Go,
+            "s" if e.mods.cmd && !editing && self.book.is_some() => Action::SavePlace,
             "enter" if self.tutor.field.is_some() || self.panel == Panel::Models => {
                 Action::Tutor(tutor::Command::Save)
             }
@@ -943,17 +1033,21 @@ impl Reader {
             }
             "pagedown" if self.panel == Panel::Library => {
                 let next = self.offset + library::PAGE;
-                if next >= self.library_results().len() { return; }
+                if next >= self.library_results().len() {
+                    return true;
+                }
                 Action::Browse(next)
             }
             "enter" if self.panel == Panel::Library => {
-                let Some(paper) = self.library_results().get(self.offset).copied() else { return; };
+                let Some(paper) = self.library_results().get(self.offset).copied() else {
+                    return true;
+                };
                 Action::File(paper.path.clone())
             }
             "enter" if editing => Action::Go,
             _ if editing => {
                 self.field_key(e, cx);
-                return;
+                return true;
             }
             "1" | "2" | "3"
                 if self.panel == Panel::Explain
@@ -961,21 +1055,26 @@ impl Reader {
                     && self.s.explainer.task == 5
                     && explain::sections(&self.tutor.answer, 5).len() == 5 =>
             {
-                Action::Tutor(tutor::Command::Pick((k.key.as_bytes()[0] - b'0') as usize))
+                Action::Tutor(tutor::Command::Pick((key.as_bytes()[0] - b'0') as usize))
             }
             _ if matches!(
                 self.panel,
                 Panel::Explain | Panel::Providers | Panel::Models
             ) =>
             {
-                return;
+                return true;
             }
-            "home" if k.modifiers.control && self.book.is_some()
-                && matches!(self.panel, Panel::Read | Panel::More) => Action::Home,
-            "o" if k.modifiers.control => Action::Open,
-            _ if self.book.is_none() => return,
-            _ if !reading_shortcut(self.panel, &k.key) => return,
-            "f" if k.modifiers.control => Action::Show(Panel::Find),
+            "home"
+                if e.mods.cmd
+                    && self.book.is_some()
+                    && matches!(self.panel, Panel::Read | Panel::More) =>
+            {
+                Action::Home
+            }
+            "o" if e.mods.cmd => Action::Open,
+            _ if self.book.is_none() => return false,
+            _ if !reading_shortcut(self.panel, &key) => return false,
+            "f" if e.mods.cmd => Action::Show(Panel::Find),
             "d" if matches!(self.panel, Panel::Read | Panel::More) => Action::Show(Panel::Split),
             "r" if matches!(self.panel, Panel::Read | Panel::Recall | Panel::More) => {
                 Action::Restart
@@ -997,9 +1096,10 @@ impl Reader {
             "b" => Action::Bookmark,
             "h" => Action::Show(Panel::Help),
             "n" => Action::Show(Panel::Note),
-            _ => return,
+            _ => return false,
         };
-        self.action(a, cx)
+        self.action(a, cx);
+        true
     }
     fn explanation_back(&self) -> (String, Action) {
         use tutor::Command;
@@ -1094,48 +1194,79 @@ fn appearance_reset_preserves_reading_preferences() {
 }
 
 fn main() {
-    Application::new()
-        .with_assets(icons::Lucide)
-        .run(|cx: &mut App| {
-            let _ = cx.text_system().add_fonts(vec![
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/google-sans.ttf").as_slice()),
-                std::borrow::Cow::Borrowed(
-                    include_bytes!("../assets/google-sans-mono.ttf").as_slice(),
-                ),
-            ]);
-            cx.on_window_closed(|cx| {
-                if cx.windows().is_empty() {
-                    cx.quit()
-                }
-            })
-            .detach();
-            let bounds = Bounds::centered(None, size(px(1100.), px(790.)), cx);
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(760.), px(560.))),
-                    ..Default::default()
-                },
-                |window, cx| {
-                    cx.new(|cx| {
-                        window.set_window_title("FolioQuest");
-                        let f = cx.focus_handle();
-                        f.focus(window);
-                        let mut reader = Reader::new(f);
-                        if let Some(path) = std::env::args_os().nth(1) {
-                            let path = PathBuf::from(path);
-                            if path.is_dir() {
-                                reader.library(path, cx);
-                                reader.persist();
-                            } else {
-                                reader.open(path, String::new(), cx)
-                            }
-                        }
-                        reader
-                    })
-                },
-            )
-            .expect("GPUI could not create the window");
-            cx.activate(true)
+    rune::run(AppSpec::<Reader> {
+        min_size: Some((760., 560.)),
+        fonts: &[
+            include_bytes!("../assets/google-sans.ttf"),
+            include_bytes!("../assets/google-sans-mono.ttf"),
+        ],
+        families: ("Google Sans", "Google Sans Mono"),
+        poll: Some(Reader::poll),
+        on_key: Some(Reader::key),
+        ..AppSpec::new("FolioQuest", (1100., 790.), Reader::new, Reader::view)
+    });
+}
+
+#[test]
+fn rune_layout_keeps_reader_and_library_inside_window() {
+    use rune::{Env, Runtime};
+    for (width, height) in [(760., 560.), (1100., 790.)] {
+        let mut reader = Reader::new();
+        reader.s = Settings::default();
+        let temp = tempfile::tempdir().unwrap();
+        let title = "Exercise and sustained attention ".repeat(8);
+        let path = temp.path().join("sample.pdf");
+        std::fs::write(&path, b"").unwrap();
+        reader.papers = library::papers(temp.path()).unwrap();
+        reader.book = Some(Book {
+            title,
+            path,
+            diagrams: vec![],
+            guides: vec![],
+            data: Default::default(),
+            password: String::new(),
+            raw: vec![String::new()],
+            ps: vec![Passage {
+                text: "An exercise game adjusts the feedback as the rider changes cadence.".into(),
+                heading: "Abstract".into(),
+                page: 0,
+                blank: false,
+            }],
+            journal: Default::default(),
+            save_path: temp.path().join("sample.json"),
+            temp,
         });
+        let mut rt = Runtime::new(
+            reader,
+            Reader::view,
+            (width, height),
+            Env {
+                scale: 1.5,
+                system_dark: false,
+            },
+        );
+        for theme in 0..PALETTES.len() {
+            for (panel, key) in [
+                (Panel::Read, "passage-text"),
+                (Panel::More, "content"),
+                (Panel::Library, "pair-phone"),
+                (Panel::Settings, "content"),
+                (Panel::Explain, "content"),
+            ] {
+                rt.update(|r, _| {
+                    r.s.theme = theme;
+                    r.panel = panel;
+                });
+                rt.frame(1. / 60.);
+                let [x, y, w, h] = rt
+                    .presented(key)
+                    .unwrap_or_else(|| panic!("Missing {key} in {panel:?}"))
+                    .0;
+                assert!(
+                    w > 0. && h > 0. && x >= -1. && x + w <= width + 1. && y >= 0. && y < height,
+                    "{panel:?} {key} {theme} at {width}: {x} {y} {w} {h}"
+                );
+            }
+        }
+    }
 }

@@ -108,7 +108,7 @@ fn recall_span(first: usize, last: usize, count: usize) -> String {
 }
 
 impl Reader {
-    pub(super) fn recall_view(&self, cx: &Context<Self>, width: gpui::Pixels) -> Div {
+    pub(super) fn recall_view(&self, cx: &rune::Cx<Self>, width: f32) -> rune::El {
         let book = self.book.as_ref().unwrap();
         let (_, _, surface, ink, muted, accent, _) = PALETTES[self.s.theme];
         let j = &book.journal;
@@ -125,16 +125,16 @@ impl Reader {
             && passages.iter().all(|p| p.heading.trim() == heading)
             && key != pages::header_key(&book.title)
             && !pages::running_titles(&book.ps).contains(&key);
-        let context = row()
-            .justify_between()
-            .when(show_section, |r| {
-                r.child(text(heading, 16., accent).font_weight(gpui::FontWeight::SEMIBOLD))
-            })
-            .child(super::metadata(
-                recall_span(first.page, current.page, passages.len()),
-                15.,
-                muted,
-            ));
+        let mut context = row().w_full().flex_wrap().justify_between();
+        if show_section {
+            context =
+                context.child(text(heading, 16., accent).font(rune::TextStyle::new(16., 600.)));
+        }
+        context = context.child(super::metadata(
+            recall_span(first.page, current.page, passages.len()),
+            15.,
+            muted,
+        ));
         let mut body = col().w(width).child(context);
         let check = self.btn(
             cx,
@@ -165,11 +165,11 @@ impl Reader {
         if !self.edit.trim().is_empty() {
             body = body.child(
                 col()
-                    .gap_1()
-                    .bg(rgb(surface))
-                    .rounded(px(18.))
-                    .p_4()
-                    .child(text("Your words", 16., accent).font_weight(gpui::FontWeight::SEMIBOLD))
+                    .gap(4.)
+                    .fill(rgb(surface))
+                    .radius(18.)
+                    .padding(16.)
+                    .child(text("Your words", 16., accent).font(rune::TextStyle::new(16., 600.)))
                     .child(self.passage(&self.edit, ink)),
             );
         }
@@ -177,9 +177,8 @@ impl Reader {
         for p in passages {
             body = body.child(
                 self.passage(&p.text, ink)
-                    .border_l_2()
-                    .border_color(rgb(accent))
-                    .pl_3(),
+                    .border_sides([0., 0., 0., 2.], rgb(accent))
+                    .pl(12.),
             );
         }
         body.child(row().child(check))

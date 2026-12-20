@@ -49,7 +49,7 @@ public final class Reader extends Activity {
 
     int dp(int i){return Math.round(getResources().getDisplayMetrics().density*i);}
     LinearLayout stack(int gap){
-        LinearLayout box=new LinearLayout(this);
+        LinearLayout box=new RuneStack(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(dp(gap),dp(gap),dp(gap),dp(gap));
@@ -93,7 +93,7 @@ public final class Reader extends Activity {
     Button button(String name,int icon,boolean primary,Runnable click){
         return button(name,icon,primary,click,false);
     }
-    private Button button(String name,int icon,boolean primary,Runnable click,boolean stacked){
+    Button button(String name,int icon,boolean primary,Runnable click,boolean stacked){
         Button b=new Button(this); b.setAllCaps(false);
         b.setContentDescription(name);
         // Reserve the shared label inset for text-only rows.
@@ -291,7 +291,7 @@ public final class Reader extends Activity {
         field.setBackground(shape(palette.soft,14));
         field.setPadding(dp(14),dp(14),dp(14),dp(14));field.setTypeface(font);
     }
-    private TextView homeTitle(String label){
+    TextView homeTitle(String label){
         TextView heading=text(label,23,palette.ink,true);
         heading.setAccessibilityHeading(true);
         heading.setIncludeFontPadding(false);
@@ -322,13 +322,6 @@ public final class Reader extends Activity {
         if(!expanded)heading.setEllipsize(TextUtils.TruncateAt.END);
         heading.setStateDescription(expanded?"Expanded":"Collapsed");
     }
-    private void homeAction(LinearLayout group,String label,int icon,boolean primary,Runnable run){
-        Button item=button(label,icon,primary,run,true);
-        item.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(FILL,WRAP);
-        params.topMargin=dp(8);
-        group.addView(item,params);
-    }
     void pickPdf(){
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"),1);
@@ -337,52 +330,24 @@ public final class Reader extends Activity {
         start("home","FolioQuest");
         LinearLayout viewport=area();
         viewport.setGravity(Gravity.CENTER);
-        LinearLayout box=new LinearLayout(this){
-            @Override protected void onMeasure(int width,int height){
-                int available=Math.min(MeasureSpec.getSize(width),dp(520));
-                super.onMeasure(MeasureSpec.makeMeasureSpec(available,MeasureSpec.EXACTLY),height);
-            }
-        };
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(0,dp(8),0,dp(8));
-        viewport.addView(box,FILL,WRAP);
         RecentPapers history=history();
-        boolean recent=!history.keys.isEmpty();
-        if(recent&&!history.keys.get(0).equals(prefs.getString("key","")))saveHistory(history,prefs.edit());
-        if(recent){
-            LinearLayout card=stack(18);card.setBackground(shape(palette.tint,28));
-            TextView label=text("Continue reading",15,palette.accent,true);
-            label.setIncludeFontPadding(false);label.setPadding(0,0,0,0);
-            card.addView(label);
-            String id=history.keys.get(0);
-            card.addView(homeTitle(paperName(id)),FILL,WRAP);
-            TextView progress=metadata(position(id),palette.muted);
-            progress.setIncludeFontPadding(false);
-            progress.setPadding(0,dp(2),0,dp(6));
-            card.addView(progress,FILL,WRAP);
-            homeAction(card,"Resume",R.drawable.ic_resume,true,this::resumePaper);
-            box.addView(card,FILL,WRAP);
-        }else{
-            TextView heading=text("Choose a paper",26,palette.ink,true);
-            heading.setAccessibilityHeading(true);
-            box.addView(heading);
-        }
-        homeAction(box,"Open a PDF",R.drawable.ic_folder,!recent,this::pickPdf);
-        if(recent)homeAction(box,"Recent papers",R.drawable.ic_reread,false,this::recentMenu);
-        homeAction(box,"PC library",R.drawable.ic_pc,false,()->{
-            if(library!=null)list();else if(prefs.contains("pair"))connect(prefs.getString("pair",""));else pair();
+        String id=history.keys.isEmpty()?"":history.keys.get(0);
+        if(!id.isEmpty()&&!id.equals(prefs.getString("key","")))saveHistory(history,prefs.edit());
+        viewport.addView(new RunePanel(this,RunePanel.HOME,id.isEmpty()?"":paperName(id),
+            id.isEmpty()?"":position(id),"",prefs.contains("pair"),null),FILL,WRAP);
+    }
+    void openLibrary(){
+        if(library!=null)list();else if(prefs.contains("pair"))connect(prefs.getString("pair",""));else pair();
+    }
+    void disconnect(){
+        Dialog d=new Dialog(this);LinearLayout panel=stack(18);panel.setBackground(shape(palette.paper,28));
+        panel.addView(text("Disconnect PC?",22,palette.ink,true));
+        panel.addView(text("Offline papers stay on this phone. You’ll need the pairing link to reconnect.",17,palette.muted,false));
+        action(panel,"Keep connection",R.drawable.ic_back,true,d::dismiss);
+        action(panel,"Disconnect",R.drawable.ic_disconnect,false,()->{
+            d.dismiss();prefs.edit().remove("pair").apply();library=null;papers=null;libraryQuery="";home();
         });
-        if(prefs.contains("pair"))homeAction(box,"Disconnect PC",R.drawable.ic_disconnect,false,()->{
-            Dialog d=new Dialog(this);LinearLayout panel=stack(18);panel.setBackground(shape(palette.paper,28));
-            panel.addView(text("Disconnect PC?",22,palette.ink,true));
-            panel.addView(text("Offline papers stay on this phone. You’ll need the pairing link to reconnect.",17,palette.muted,false));
-            action(panel,"Keep connection",R.drawable.ic_back,true,d::dismiss);
-            action(panel,"Disconnect",R.drawable.ic_disconnect,false,()->{
-                d.dismiss();prefs.edit().remove("pair").apply();library=null;papers=null;libraryQuery="";home();
-            });
-            showMenu(d,panel);
-        });
-        homeAction(box,"Theme",R.drawable.ic_palette,false,this::themeMenu);
+        showMenu(d,panel);
     }
     @Override protected void onActivityResult(int req,int result,Intent data){
         super.onActivityResult(req,result,data);
@@ -413,37 +378,29 @@ public final class Reader extends Activity {
     }
     void fontMenu(){
         Dialog picker=new Dialog(this);
-        LinearLayout content=stack(18);content.setBackground(shape(palette.paper,28));
-        content.addView(text("Reading settings",23,palette.accent,true));
-        action(content,"Theme",R.drawable.ic_palette,false,()->{picker.dismiss();themeMenu();});
-        content.addView(metadata("Text size · "+size+" sp",palette.ink));
-        for(int d:new int[]{2,-2})if(size+d>=16&&size+d<=36)action(content,d>0?"Larger text":"Smaller text",d>0?R.drawable.ic_larger:R.drawable.ic_smaller,false,()->{
-            picker.dismiss();size+=d;prefs.edit().putInt("size",size).apply();read();
-        });
-        content.addView(text("Use Google Sans or select a font file such as Verdana from your phone.",16,palette.muted,false));
-        action(content,"Google Sans",readingFont==null?R.drawable.ic_check:R.drawable.ic_text_cursor,false,()->{
-            picker.dismiss();readingFont=null;prefs.edit().remove("customFont").apply();fontFile().delete();read();
-        });
-        action(content,"Choose font file",R.drawable.ic_folder,true,()->{
-            picker.dismiss();
-            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),2);
-        });
         picker.setOnCancelListener(d->more());
-        showMenu(picker,content);
+        showMenu(picker,new RunePanel(this,RunePanel.SETTINGS,Integer.toString(size),"","",false,picker));
+    }
+    void resizeText(int delta){
+        size=Math.max(16,Math.min(36,size+delta));prefs.edit().putInt("size",size).apply();read();
+    }
+    void defaultFont(){
+        readingFont=null;prefs.edit().remove("customFont").apply();fontFile().delete();read();
+    }
+    void chooseFont(){
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),2);
     }
     void pair(){
         start("pair","PC library");
-        LinearLayout box=area();
-        box.addView(text("Connect to your PC",26,palette.ink,true));
-        box.addView(text("Scan the QR code on your PC or paste your private Tailscale or OpenTunnel link.",17,palette.muted,false));
-        action(box,"Scan QR",R.drawable.ic_qr,true,this::scan);
-        EditText link=new EditText(this);link.setHint("Pairing link");link.setHintTextColor(palette.muted);link.setSingleLine();
+        area().addView(new RunePanel(this,RunePanel.PAIR,"","","",false,null),FILL,WRAP);
+    }
+    EditText pairingField(String hint){
+        EditText link=new EditText(this);link.setHint(hint);link.setSingleLine();
         link.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         link.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         link.setSaveEnabled(false);
-        styleField(link);box.addView(link);
-        action(box,"Check link",R.drawable.ic_link,false,()->confirmPair(link.getText().toString().trim()));
+        styleField(link);return link;
     }
     void scan(){
         String fallback="Scanner unavailable. Paste your pairing link instead.";
@@ -714,8 +671,10 @@ public final class Reader extends Activity {
         action(root,"Return to passage",R.drawable.ic_back,true,this::returnToPassage);
     }
     void original(LinearLayout box,int n){
+        box.addView(originalPage(n),FILL,WRAP);
+    }
+    ImageView originalPage(int n){
             ImageView img=new ImageView(this);img.setAdjustViewBounds(true);
-            box.addView(img,FILL,WRAP);
             img.setContentDescription("Tap to zoom the original page");
             int g=generation;File f=file;
             io.execute(()->{
@@ -729,8 +688,9 @@ public final class Reader extends Activity {
                     }});
                 }catch(Exception e){runOnUiThread(()->{if(g==generation)notice("Unable to render this page.");});}
             });
+            return img;
     }
-    private void enableSelection(TextView body){
+    void enableSelection(TextView body){
         body.setTextIsSelectable(true);
         body.setHighlightColor(0x44000000|(palette.accent&0xffffff));
         // Use the native handles and toolbar without handing paper text to a classifier.
@@ -760,34 +720,17 @@ public final class Reader extends Activity {
         // A scan has no passage index. Keep the user's reading mode for the next text page.
         prefs.edit().putInt(key+"page",page).putInt(key+"count",count).putInt(key+"pos",passages.isEmpty()?-2:pos)
             .putBoolean(key+"source",source).putInt(key+"part",part).apply();
-        LinearLayout box=area();
+        String progress="Page "+(page+1)+" of "+count;
         if(source||passages.isEmpty()){
-            box.addView(metadata("Page "+(page+1)+" of "+count+(passages.isEmpty()?" · Original page":""),palette.muted));
-            original(box,page);
+            area().addView(new RunePanel(this,RunePanel.SOURCE,
+                progress+(passages.isEmpty()?" · Original page":""),"","",false,null),FILL,WRAP);
         }else{
-            LinearLayout card=stack(22);card.setBackground(shape(palette.tint,34));
-            String label="Page "+(page+1)+" of "+count+" · "+(part>=0?"Part "+(part+1)+" of "+pieces().length:"Passage "+(pos+1)+" of "+passages.size());
-            card.addView(metadata(label,palette.accent));
-            TextView body=text(part>=0?pieces()[part]:passages.get(pos),size,palette.ink,false);
-            enableSelection(body);
-            if(readingFont!=null)body.setTypeface(readingFont);
-            body.setLineHeight(Math.round(body.getTextSize()*1.6f));card.addView(body);box.addView(card);
+            progress+=" · "+(part>=0?"Part "+(part+1)+" of "+pieces().length:"Passage "+(pos+1)+" of "+passages.size());
             String ref=Figures.link(passages.get(pos));
-            if(ref!=null)action(box,"View "+ref,R.drawable.ic_page,false,()->guide(ref));
+            area().addView(new RunePanel(this,RunePanel.READING,progress,
+                part>=0?pieces()[part]:passages.get(pos),ref==null?"":ref,false,null),FILL,WRAP);
         }
-        LinearLayout bar=stack(0);bar.setOrientation(LinearLayout.HORIZONTAL);bar.setPadding(0,dp(10),0,0);
-        for(int i=-1;i<=1;i++){
-            int dir=i;Button b=button(i==-1?"Back":i==0?"More":"Next",i<0?R.drawable.ic_back:i==0?R.drawable.ic_more:R.drawable.ic_next,i==1,()->{if(dir==0)more();else move(dir);});
-            b.setPadding(dp(4),dp(10),dp(4),dp(10));
-            CharSequence full=b.getText();
-            int start=dir>0?full.length()-1:0;
-            b.addOnLayoutChangeListener((v,l,t,r,bottom,ol,ot,or,ob)->{
-                boolean fits=r-l>=dp(28)+b.getPaint().measureText(b.getContentDescription()+" ");
-                if(fits!=(b.length()>1))b.setText(fits?full:full.subSequence(start,start+1));
-            });
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,WRAP,1);lp.setMargins(dp(3),0,dp(3),0);bar.addView(b,lp);
-        }
-        root.addView(bar);
+        root.addView(new RunePanel(this,RunePanel.NAV,"","","",false,null),FILL,WRAP);
     }
     void move(int dir){
         if(part>=0){part+=dir;if(part<0||part>=pieces().length)part=-1;read();return;}
@@ -805,33 +748,24 @@ public final class Reader extends Activity {
     void recall(boolean restore){
         if(!restore){returnScroll=root.getChildAt(1).getScrollY();compared=false;draft="";}
         start("recall","FolioQuest");
-        LinearLayout box=area();
-        box.addView(text("What was the main idea?",23,palette.accent,true));
+        area().addView(new RunePanel(this,RunePanel.RECALL,passages.get(pos),"","",compared,null),FILL,WRAP);
+        action(root,"Return to passage",R.drawable.ic_back,false,this::returnToPassage);
+    }
+    EditText recallField(String hint){
         EditText answer=recallAnswer=new EditText(this);
         answer.setText(draft);answer.setSelection(answer.length());
         styleField(answer);
         answer.setContentDescription("Your answer");
-        answer.setHint("Write it in your own words");
+        answer.setHint(hint);
         answer.setHintTextColor(palette.muted);answer.setTextColor(palette.ink);answer.setTextSize(18);
         answer.setTypeface(font);answer.setMinLines(3);answer.setGravity(Gravity.TOP);
         answer.setBackground(shape(palette.soft,18));answer.setPadding(dp(16),dp(14),dp(16),dp(14));
-        box.addView(answer,FILL,WRAP);
-        TextView passage=text(passages.get(pos),size,palette.ink,false);
-        if(readingFont!=null)passage.setTypeface(readingFont);
-        passage.setLineHeight(Math.round(passage.getTextSize()*1.6f));
-        LinearLayout comparison=stack(0);
-        box.addView(comparison,FILL,WRAP);
-        Runnable compare=()->{
-            compared=true;
-            getWindow().getInsetsController().hide(WindowInsets.Type.ime());
-            answer.clearFocus();
-            comparison.removeAllViews();
-            comparison.addView(text("Original passage",16,palette.accent,true));
-            comparison.addView(passage,FILL,WRAP);
-        };
-        if(compared)compare.run();
-        else action(comparison,"Compare with passage",R.drawable.ic_passage,true,compare);
-        action(root,"Return to passage",R.drawable.ic_back,false,this::returnToPassage);
+        return answer;
+    }
+    void compareRecall(){
+        draft=recallAnswer.getText().toString();compared=true;
+        getWindow().getInsetsController().hide(WindowInsets.Type.ime());
+        recallAnswer.clearFocus();recall(true);
     }
     void toggleOriginal(){
         if(!source){originPage=page;originPos=pos;originPart=part;part=-1;source=true;}
@@ -844,50 +778,15 @@ public final class Reader extends Activity {
     private int menuWidth(){
         return Math.min(dp(390),getResources().getDisplayMetrics().widthPixels-dp(32));
     }
-    private void paperShortcuts(Dialog dialog,LinearLayout menu){
-        Runnable goHome=()->{dialog.dismiss();home();};
-        Runnable open=()->{dialog.dismiss();pickPdf();};
-        Button house=button("Home",R.drawable.ic_house,false,goHome);
-        Button pdf=button("Open PDF",R.drawable.ic_folder,false,open);
-        house.measure(0,0);pdf.measure(0,0);
-        int width=menuWidth()-menu.getPaddingLeft()-menu.getPaddingRight();
-        if(2*Math.max(house.getMeasuredWidth(),pdf.getMeasuredWidth())+dp(8)>width){
-            action(menu,"Home",R.drawable.ic_house,false,goHome);
-            action(menu,"Open PDF",R.drawable.ic_folder,false,open);
-            return;
-        }
-        LinearLayout row=stack(0);row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0,dp(10),0,0);
-        row.addView(house,new LinearLayout.LayoutParams(0,WRAP,1));
-        row.addView(new Space(this),dp(8),1);
-        row.addView(pdf,new LinearLayout.LayoutParams(0,WRAP,1));
-        menu.addView(row,FILL,WRAP);
-    }
     void toolsMenu(boolean pageTools){
         Dialog dialog=new Dialog(this);
-        LinearLayout menu=stack(18);menu.setBackground(shape(palette.paper,28));
-        boolean prose=!source&&!passages.isEmpty();
-        menu.addView(text(pageTools?"Page and paper":"Reading tools",23,palette.accent,true));
-        TextView name=text(title,16,palette.muted,false);
-        name.setMaxLines(2);name.setEllipsize(TextUtils.TruncateAt.END);menu.addView(name);
-        if(!pageTools)paperShortcuts(dialog,menu);
-        if(prose&&!pageTools){
-            action(menu,"Explain",0,false,()->{dialog.dismiss();new Ask(this).show();});
-            action(menu,part>=0?"Full passage":"Break it down",part>=0?R.drawable.ic_passage:R.drawable.ic_parts,false,()->{dialog.dismiss();part=part<0?0:-1;read();});
-            action(menu,"Recall this passage",R.drawable.ic_brain,false,()->{dialog.dismiss();recall(false);});
-            action(menu,"Page and paper",R.drawable.ic_page,false,()->{dialog.dismiss();toolsMenu(true);});
-            action(menu,"Reading settings",R.drawable.ic_text_cursor,false,()->{dialog.dismiss();fontMenu();});
-        }else{
-            if(!passages.isEmpty()){
-                action(menu,source?"Read passage":"Original page",source?R.drawable.ic_passage:R.drawable.ic_page,false,()->{dialog.dismiss();toggleOriginal();});
-                action(menu,"Reread page",R.drawable.ic_reread,false,()->{dialog.dismiss();source=false;part=-1;pos=0;read();});
-            }
-            if(!prose)action(menu,"Theme",R.drawable.ic_palette,false,()->{dialog.dismiss();themeMenu();});
-            if(pageTools)dialog.setOnCancelListener(d->more());
-        }
-        showMenu(dialog,menu);
+        String mode=pageTools?"page":passages.isEmpty()?"scan":source?"source":part>=0?"part":"prose";
+        if(pageTools)dialog.setOnCancelListener(d->more());
+        float label=text("",16,palette.accent,true).getPaint().measureText("Open PDF ");
+        boolean stacked=menuWidth()-dp(44)<2*(dp(46)+label);
+        showMenu(dialog,new RunePanel(this,RunePanel.TOOLS,title,mode,"",stacked,dialog));
     }
-    void showMenu(Dialog dialog,LinearLayout menu){
+    void showMenu(Dialog dialog,View menu){
         ScrollView scroll=new ScrollView(this);scroll.addView(menu);
         dialog.setContentView(scroll);dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         alignActions(scroll);

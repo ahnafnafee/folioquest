@@ -263,7 +263,9 @@ class LocalServer(ThreadingHTTPServer):
 
 
 def route_url(value):
-    if not re.fullmatch(r"https://fq-[a-f0-9]{24}\.[a-z0-9-]{1,63}\.opentunnel\.xyz", value):
+    # Use the same DNS label grammar as Android's pairing parser.
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if not re.fullmatch(r"https://fq-[a-f0-9]{24}\." + label + r"\.opentunnel\.xyz", value):
         raise ValueError("Unable to connect to OpenTunnel. Check Node 24 and internet access.")
     return value
 

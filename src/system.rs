@@ -5,6 +5,35 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
 };
+/// The bridge asks for confirmation before it creates a public route.
+pub fn open_tunnel() -> Result<()> {
+    use anyhow::Context;
+    let dir = std::env::current_exe()?
+        .parent()
+        .context("Missing app folder")?
+        .join("Phone Library");
+    #[cfg(debug_assertions)]
+    let dir = if dir.exists() {
+        dir
+    } else {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bridge")
+    };
+    let script = dir.join("library.py");
+    ensure!(
+        script.is_file() && dir.join("opentunnel.mjs").is_file(),
+        "Reinstall the Phone Library files."
+    );
+    let mut child = Command::new("pythonw.exe")
+        .arg(&script)
+        .arg("--opentunnel")
+        .current_dir(dir)
+        .spawn()
+        .context("Install Python with Tk and put pythonw.exe on PATH.")?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
 pub fn home() -> PathBuf {
     directories::BaseDirs::new()
         .expect("Windows profile")

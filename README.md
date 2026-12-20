@@ -26,13 +26,15 @@ Follow a passage, inspect its figures, and pick up where you left off. Read loca
 
 ## 🚀 Quick Start
 
+The download links point to the latest published release. This checkout uses [Rune](https://github.com/anomalyco/rune). The Windows reader uses Rune for its desktop interface. On Android, Rune lays out the reading screens and Android draws the text and controls. The screenshots and feature descriptions below cover the published reader. See [build and verification notes](CHECKS.md) for the migration.
+
 <a id="windows"></a>
 
 **Windows x64**
 
 Run the [installer](https://github.com/ahnafnafee/folioquest/releases/latest/download/folioquest-windows-x64-setup.exe) to add Start menu and desktop shortcuts for your account. For a portable copy, download the [portable ZIP](https://github.com/ahnafnafee/folioquest/releases/latest/download/folioquest-windows-x64.zip). Extract it and keep `FolioQuest.exe` beside `pdfium.dll`. Open a PDF and press **Right** to advance or **H** to see the surrounding context.
 
-To build locally, install [Rust for Windows MSVC](https://rustup.rs/) and [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with Desktop development with C++ and a Windows SDK containing `fxc.exe`.
+To build locally, install [rustup for Windows MSVC](https://rustup.rs/), Git and [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with Desktop development with C++ and the Windows SDK. The repository selects Rust 1.99.1. The first build downloads the pinned Rune revision and PDFium runtime, runs the Windows tests and launches the reader.
 
 ```powershell
 git clone https://github.com/ahnafnafee/folioquest.git
@@ -46,20 +48,22 @@ cd folioquest
 
 Install the [signed universal APK](https://github.com/ahnafnafee/folioquest/releases/latest/download/folioquest-android-universal.apk). Tap **Open a PDF** to read a local file. Choose **Recent papers** to pick up where you stopped.
 
-For development, use JDK 17 and Android SDK 36 to build the debug APK from the same checkout.
+For development, install JDK 17, rustup and the Android SDK command-line tools. Set `ANDROID_HOME` to the SDK directory. From the repository root in PowerShell, install the SDK components and both Rust targets, then run Gradle.
 
 ```powershell
+& "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.13599879"
+rustup toolchain install 1.99.1 --profile minimal --target aarch64-linux-android,x86_64-linux-android
 cd Android
 .\gradlew.bat assembleDebug
 ```
 
-The debug APK uses a different signing key. Switching from debug to release requires uninstalling the debug app, which clears its local copies and progress. Keep your original PDFs.
+Gradle invokes Cargo and packages the native library for both ARM64 phones and x86-64 emulators in one APK under `Android/build/outputs/apk/debug/`. The debug APK uses a different signing key. Switching from debug to release requires uninstalling the debug app, which clears its local copies and progress. Keep your original PDFs.
 
 <a id="phone-library"></a>
 
 ### Phone library
 
-Choose a folder in the Windows library. Open **Phone Library → Start Library.cmd** on the PC, then **PC library** on Android to pair over Tailscale. [Pairing instructions](bridge/README.md) also cover an optional OpenTunnel connection. The phone downloads a copy of the selected PDF. Each device keeps its own reading position.
+Choose a folder in the Windows library. Open **Phone Library → Start Library.cmd** on the PC, then **PC library** on Android to pair over Tailscale. For OpenTunnel, choose **Library → OpenTunnel** in the Windows app, confirm the folder and use **Show QR and code**. See [pairing instructions](bridge/README.md) for prerequisites. The phone downloads a copy of the selected PDF. Each device keeps its own reading position.
 
 <a id="supported-platforms"></a>
 

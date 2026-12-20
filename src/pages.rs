@@ -100,7 +100,7 @@ fn preview(page: &[Passage], repeated: &HashSet<String>) -> (usize, String) {
 }
 
 impl Reader {
-    pub(super) fn page_picker(&self, cx: &Context<Self>, width: gpui::Pixels) -> Div {
+    pub(super) fn page_picker(&self, cx: &rune::Cx<Self>, width: f32) -> rune::El {
         let book = self.book.as_ref().unwrap();
         let count = book.raw.len();
         let current = book.current().page;
@@ -118,28 +118,29 @@ impl Reader {
                 }
             }
         }
-        let mut body = col().w(width).gap_1().child(
-            row()
-                .justify_between()
-                .mb_2()
-                .child(text("Choose a page", 25., ink))
-                .child(super::metadata(
-                    format!("Reading page {} of {count}", current + 1),
-                    15.,
-                    muted,
-                ))
-                .when(start > 0, |d| {
-                    d.child(self.btn(
-                        cx,
-                        "← Earlier pages",
-                        Cmd::Browse(start.saturating_sub(PAGE_BATCH)),
-                        false,
-                    ))
-                })
-                .when(end < count, |d| {
-                    d.child(self.btn(cx, "Later pages →", Cmd::Browse(end), false))
-                }),
-        );
+        let mut header = row()
+            .w_full()
+            .flex_wrap()
+            .justify_between()
+            .mb(8.)
+            .child(text("Choose a page", 25., ink))
+            .child(super::metadata(
+                format!("Reading page {} of {count}", current + 1),
+                15.,
+                muted,
+            ));
+        if start > 0 {
+            header = header.child(self.btn(
+                cx,
+                "← Earlier pages",
+                Cmd::Browse(start.saturating_sub(PAGE_BATCH)),
+                false,
+            ));
+        }
+        if end < count {
+            header = header.child(self.btn(cx, "Later pages →", Cmd::Browse(end), false));
+        }
+        let mut body = col().w(width).gap(4.).child(header);
         for page in start..end {
             let at = book.page_start(page);
             let stop = book.ps.partition_point(|p| p.page <= page);
@@ -162,56 +163,41 @@ impl Reader {
                     label.starts_with(*l) && (2..=6).contains(&l.split_whitespace().count())
                 })
                 .unwrap_or(&label);
-            let room = f32::from(width)
-                - 140.
-                - if selected { 62. } else { 0. }
-                - if illustrations.is_empty() {
-                    0.
-                } else {
-                    14. + 8. * illustrations.len().min(23) as f32
-                };
-            let limit = (room / 9.5).max(6.) as usize;
-            let label = if label.chars().count() > limit {
-                let cut = label.chars().take(limit - 1).collect::<String>();
-                let part = cut.rsplit_once(' ').map(|(s, _)| s).unwrap_or(&cut);
-                format!("{part}…")
-            } else {
-                label.to_owned()
-            };
             let target = at + skip;
             let blank = book.ps[at].blank;
-            let entry = row()
-                .flex_nowrap()
-                .id(("page-preview", page))
+            let mut entry = rune::row()
+                .items_center()
+                .gap(8.)
+                .key(format!("page-preview-{page}"))
+                .label(format!("Page {}. {label}", page + 1))
                 .w_full()
-                .cursor_pointer()
-                .rounded(px(14.))
-                .py_2()
-                .px_3()
-                .bg(rgb(if selected { tint } else { surface }))
-                .border_1()
-                .border_color(rgb(if selected { accent } else { soft }))
-                .hover(move |s| s.bg(rgb(soft)).border_color(rgb(accent)))
-                .active(move |s| s.bg(rgb(tint)))
-                .child(
-                    super::metadata(format!("Page {}", page + 1), 16., accent)
-                        .min_w(px(82.))
-                        .flex_shrink_0(),
-                )
-                .child(text(label, 16., ink).min_w(px(0.)).flex_1().truncate())
-                .when(!illustrations.is_empty(), |d| {
-                    d.child(text(shorten(&illustrations, 23), 14., muted).flex_shrink_0())
-                })
-                .when(selected, |d| {
-                    d.child(text("Current", 14., accent).flex_shrink_0())
-                })
-                .on_click(cx.listener(move |r, _, _, cx| {
-                    r.action(Cmd::Jump(target), cx);
-                    if blank {
-                        r.action(Cmd::Show(Panel::Source), cx);
-                    }
-                }));
-            body = body.child(entry);
+                .cursor(rune::Cursor::Pointer)
+                .radius(14.)
+                .py(8.)
+                .px(12.)
+                .fill(rgb(if selected { tint } else { surface }))
+                .border(1., rgb(if selected { accent } else { soft }))
+                .hover_fill(rgb(soft))
+                .hover_border(rgb(accent))
+                .press_fill(rgb(tint))
+                .child(super::metadata(format!("Page {}", page + 1), 16., accent).min_w(82.))
+                .child(text(label, 16., ink).min_w(0.).grow(1.).truncate());
+            if !illustrations.is_empty() {
+                entry = entry.child(
+                    text(shorten(&illustrations, 23), 14., muted)
+                        .max_w(width * 0.30)
+                        .truncate(),
+                );
+            }
+            if selected {
+                entry = entry.child(text("Current", 14., accent));
+            }
+            body = body.child(entry.on_press(move |r: &mut Self, tx: &mut rune::Tx| {
+                r.action(Cmd::Jump(target), tx);
+                if blank {
+                    r.action(Cmd::Show(Panel::Source), tx);
+                }
+            }));
         }
         if count > 24 {
             body = body.child(text(

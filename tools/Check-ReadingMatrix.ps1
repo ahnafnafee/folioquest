@@ -1,4 +1,5 @@
 # Windows source and GDI+ checks. Run from the repository with pwsh -File tools/Check-ReadingMatrix.ps1.
+param([switch]$NoReport)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.Drawing
@@ -6,6 +7,7 @@ $root = Split-Path $PSScriptRoot
 $model = Get-Content "$root/src/model.rs" -Raw -Encoding UTF8
 $main = Get-Content "$root/src/main.rs" -Raw -Encoding UTF8
 $view = Get-Content "$root/src/view.rs" -Raw -Encoding UTF8
+$shell = Get-Content "$root/src/shell.rs" -Raw -Encoding UTF8
 function Get-ReadingMatch($source, $pattern) {
     $match = [regex]::Match($source,$pattern)
     if (!$match.Success) { throw "Review matrix assumptions for $pattern" }
@@ -71,12 +73,20 @@ for ($i=0;$i -lt $themes.Count;$i++) {
     }
     $report += "$theme minimum text contrast {0:F2} across ink, muted and accent on background, surface, soft and tint." -f $minimum
 }
-$threshold = [int](Get-ReadingMatch $view 'let inset = if viewport < px\((\d+)\.')
-$small = [int](Get-ReadingMatch $view 'let inset = if viewport < .*?\{\s*px\((\d+)\.')
-$large = [int](Get-ReadingMatch $view '(?s)let inset = .*?else \{\s*px\((\d+)\.')
-$margin = [int](Get-ReadingMatch $view 'width.min\(viewport - px\((\d+)\.\) - inset - inset')
-$minimumWindow = [int](Get-ReadingMatch $main 'window_min_size: Some\(size\(px\((\d+)\.')
-$windows = @($minimumWindow,($threshold-1),$threshold,1100,1440)
+# Rune uses logical points. Check the real shell padding against the space
+# reserved in panel_geometry so a change on only one side cannot pass silently.
+$geometry = Get-ReadingMatch $view '(?s)fn panel_geometry\b[^{]*\{(.*?)\r?\n\}'
+$insets = [regex]::Match($geometry,'let\s+inset\s*=\s*if\s+viewport\s*<\s*(\d+)\.0*\s*\{\s*(\d+)\.0*\s*\}\s*else\s*\{\s*(\d+)\.0*\s*\}')
+if (!$insets.Success) { throw 'Review the compact and regular inset rules in panel_geometry' }
+$threshold = [int]$insets.Groups[1].Value
+$small = [int]$insets.Groups[2].Value
+$large = [int]$insets.Groups[3].Value
+$margin = [int](Get-ReadingMatch $geometry 'width\.min\(\s*viewport\s*-\s*(\d+)\.0*\s*-\s*inset\s*-\s*inset\s*\)')
+$padding = [int](Get-ReadingMatch $shell 'let\s+mut\s+center\s*=[^;]*?\.padding\((\d+)\.0*\)')
+if ($margin -ne 2*$padding) { throw 'Reader shell padding and panel width allowance disagree' }
+$minimumWindow = [int](Get-ReadingMatch $main '\bmin_size:\s*Some\(\s*\(\s*(\d+)\.')
+$initialWindow = [int](Get-ReadingMatch $main 'AppSpec::new\(\s*"FolioQuest",\s*\(\s*(\d+)\.')
+$windows = @($minimumWindow,($threshold-1),$threshold,$initialWindow,1440) | Sort-Object -Unique
 $columns = foreach ($window in $windows) {
     $pad = if ($window -lt $threshold) {$small} else {$large}
     foreach ($width in $widths) {
@@ -119,11 +129,13 @@ try {
         $report += "$name native line box {0:F3} em" -f $worst
     }
 } finally { $privateFonts.Dispose(); $format.Dispose(); $graphics.Dispose(); $bitmap.Dispose() }
-$report += "$cases factored combinations across $($themes.Count) themes, $($fonts.Count) fonts, 4 modes, $($sizes.Count) sizes, $($spacing.Count) spacings, $($widths.Count) widths and viewports $windows px."
+$report += "$cases factored combinations across $($themes.Count) themes, $($fonts.Count) fonts, $modes modes, $($sizes.Count) sizes, $($spacing.Count) spacings, $($widths.Count) widths and viewports $windows logical points."
 $report += 'Checked card bounds, sample word fit and nominal line box. Long tokens, scroll behavior and GPU rendering require separate checks.'
 $report += "$($issues.Count) warnings or failures."
 $report += $issues | Select-Object -First 10
-New-Item -ItemType Directory -Force "$root/target" | Out-Null
-$report | Set-Content "$root/target/reading-matrix.txt" -Encoding UTF8
+if (!$NoReport) {
+    New-Item -ItemType Directory -Force "$root/target" | Out-Null
+    $report | Set-Content "$root/target/reading-matrix.txt" -Encoding UTF8
+}
 $report
-if ($issues.Count) { throw 'Review target/reading-matrix.txt' }
+if ($issues.Count) { throw 'Reader matrix checks failed. Review the warnings above.' }

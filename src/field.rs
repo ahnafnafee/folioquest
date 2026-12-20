@@ -1,295 +1,177 @@
 use crate::{Panel, Reader, model::PALETTES};
-use gpui::{
-    Bounds, ClipboardItem, Context, CursorStyle, Div, HighlightStyle, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, StyledText, TextLayout, canvas,
-    div, fill, prelude::*, px, rgb, size,
-};
-use std::ops::Range;
-use unicode_segmentation::UnicodeSegmentation;
+use rune::{Color, Cx, El, Key, KeyEvent, SelectionStyle, TextEdit, TextStyle, Tx, text_input};
 
-// Stored offsets are UTF-8 byte boundaries. None follows the end of a newly loaded field.
+/// One mounted Rune editor. Reader.edit remains the draft used by actions and filters.
 #[derive(Default)]
 pub struct Selection {
-    anchor: Option<usize>,
-    head: Option<usize>,
-    dragging: bool,
+    edit: TextEdit,
+    purpose: Option<&'static str>,
 }
 
-pub(crate) fn stops(s: &str) -> Vec<usize> {
-    s.grapheme_indices(true)
-        .map(|(i, _)| i)
-        .chain([s.len()])
-        .collect()
+pub(crate) fn highlight(theme: usize) -> SelectionStyle {
+    let (_, _, surface, _, _, accent, _) = PALETTES[theme];
+    let (bg, fg) = (Color::srgb(accent), Color::srgb(surface));
+    SelectionStyle::new(bg).ink(fg).inactive(bg, Some(fg))
 }
 
 impl Selection {
-    fn endpoints(&self, edges: &[usize]) -> (usize, usize) {
-        let clamp =
-            |p: Option<usize>| edges[edges.partition_point(|&i| i <= p.unwrap_or(usize::MAX)) - 1];
-        (clamp(self.anchor), clamp(self.head))
-    }
-    fn select(&mut self, anchor: usize, head: usize) {
-        self.anchor = Some(anchor);
-        self.head = Some(head);
-    }
-    fn replace(&mut self, text: &mut String, range: Range<usize>, value: &str) {
-        let end = range.start + value.len();
-        text.replace_range(range, value);
-        self.select(end, end);
-    }
-    fn move_or_delete(&mut self, text: &mut String, key: &str, extend: bool, ctrl: bool) {
-        let edges = stops(text);
-        let (a, h) = self.endpoints(&edges);
-        let index = edges.binary_search(&h).unwrap();
-        let range = a.min(h)..a.max(h);
-        let target = match key {
-            "home" => 0,
-            "end" => text.len(),
-            "left" if !extend && !range.is_empty() => range.start,
-            "right" if !extend && !range.is_empty() => range.end,
-            "left" | "backspace" if ctrl => text[..h]
-                .unicode_word_indices()
-                .next_back()
-                .map_or(0, |(i, _)| i),
-            "right" | "delete" if ctrl => text[h..]
-                .unicode_word_indices()
-                .find(|(i, _)| *i > 0)
-                .map_or(text.len(), |(i, _)| h + i),
-            "left" | "backspace" => edges[index.saturating_sub(1)],
-            _ => edges[(index + 1).min(edges.len() - 1)],
-        };
-        if matches!(key, "delete" | "backspace") {
-            let deletion = if range.is_empty() {
-                h.min(target)..h.max(target)
-            } else {
-                range
-            };
-            self.replace(text, deletion, "");
-        } else {
-            self.select(if extend { a } else { target }, target);
+    fn sync(&mut self, purpose: &'static str, draft: &str, password: bool) -> bool {
+        // Keep the native selection, IME and undo stack on unrelated redraws.
+        if self.purpose == Some(purpose)
+            && self.edit.text == draft
+            && self.edit.is_secure() == password
+        {
+            return false;
         }
+        let model = TextEdit::new(draft);
+        self.edit = if password { model.secure() } else { model };
+        self.purpose = Some(purpose);
+        true
     }
-}
-
-pub(crate) fn hit(layout: &TextLayout, pos: Point<Pixels>, edges: &[usize], masked: bool) -> usize {
-    let raw = layout.index_for_position(pos);
-    let idx = *raw.as_ref().unwrap_or_else(|i| i);
-    let mut n = if masked {
-        idx / '•'.len_utf8()
-    } else {
-        edges.partition_point(|&i| i <= idx) - 1
-    };
-    n = n.min(edges.len() - 1);
-    let display = |i: usize| {
-        if masked {
-            i * '•'.len_utf8()
-        } else {
-            edges[i]
-        }
-    };
-    if raw.is_ok()
-        && n + 1 < edges.len()
-        && let (Some(a), Some(b)) = (
-            layout.position_for_index(display(n)),
-            layout.position_for_index(display(n + 1)),
-        )
-        && a.y == b.y
-        && pos.x > (a.x + b.x) * 0.5
-    {
-        n += 1;
-    }
-    edges[n]
 }
 
 impl Reader {
-    pub(crate) fn field_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
-        let k = &e.keystroke;
-        let ctrl = k.modifiers.control;
-        let shift = k.modifiers.shift;
-        let (a, h) = self.field.endpoints(&stops(&self.edit));
-        let r = a.min(h)..a.max(h);
-        let mut changed = true;
-        self.field.dragging = false;
-        match k.key.as_str() {
-            "a" if ctrl => {
-                self.field.select(0, self.edit.len());
-                changed = false;
-            }
-            "c" | "x" if ctrl => {
-                if self.panel == Panel::Password || r.is_empty() {
-                    return;
-                }
-                cx.write_to_clipboard(ClipboardItem::new_string(self.edit[r.clone()].to_owned()));
-                if k.key == "x" {
-                    self.field.replace(&mut self.edit, r, "")
-                } else {
-                    changed = false;
-                }
-            }
-            "v" if ctrl => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                    self.field.replace(&mut self.edit, r, &text);
-                }
-            }
-            key @ ("left" | "right" | "home" | "end" | "delete" | "backspace") => {
-                changed = matches!(key, "delete" | "backspace");
-                self.field.move_or_delete(&mut self.edit, key, shift, ctrl);
-            }
-            _ if !ctrl && !k.modifiers.alt => {
-                let value = if let Some(s) = &k.key_char {
-                    s.clone()
-                } else if k.key == "space" {
-                    " ".into()
-                } else if k.key.chars().count() == 1 {
-                    if shift {
-                        k.key.to_uppercase()
-                    } else {
-                        k.key.clone()
-                    }
-                } else {
-                    return;
-                };
-                self.field.replace(&mut self.edit, r, &value);
-            }
-            _ => return,
+    fn field_purpose(&self) -> Option<&'static str> {
+        match self.panel {
+            Panel::Library => Some("Search library"),
+            Panel::Find => Some("Find in paper"),
+            Panel::Note => Some("Passage note"),
+            Panel::Password => Some("PDF password"),
+            Panel::Recall if !self.visible => Some("Your recall"),
+            _ if self.tutor.field.is_some() => Some(match self.tutor.field {
+                Some("port") => "Server port",
+                Some("research") => "Research question",
+                Some("reason") => "Your reasoning",
+                _ => "Your question",
+            }),
+            Panel::Models => Some("Model name"),
+            Panel::Explain if self.tutor.editing_selection() => Some("Question about selection"),
+            _ => None,
         }
-        if changed && self.panel == Panel::Library {
+    }
+
+    pub(crate) fn sync_field(&mut self, tx: &mut Tx) {
+        if let Some(purpose) = self.field_purpose() {
+            if self
+                .field
+                .sync(purpose, &self.edit, self.panel == Panel::Password)
+            {
+                tx.focus("reader-input", false);
+            }
+        } else if self.field.purpose.is_some() {
+            self.field = Selection::default();
+        }
+    }
+
+    fn accept_edit(&mut self) {
+        if self.edit == self.field.edit.text {
+            return;
+        }
+        self.edit.clone_from(&self.field.edit.text);
+        if self.panel == Panel::Library {
             self.section = None;
             self.offset = 0;
         }
-        cx.notify();
     }
 
-    pub(crate) fn edit_field(&self, cx: &Context<Self>) -> Div {
-        let (_, _, surface, ink, _, accent, soft) = PALETTES[self.s.theme];
-        let masked = self.panel == Panel::Password;
-        let edges = stops(&self.edit);
-        let (a, h) = self.field.endpoints(&edges);
-        let display = |i| {
-            if masked {
-                edges.binary_search(&i).unwrap() * '•'.len_utf8()
-            } else {
-                i
-            }
-        };
-        let range = display(a.min(h))..display(a.max(h));
-        let mut value = if masked {
-            "•".repeat(edges.len() - 1)
-        } else {
-            self.edit.clone()
-        };
-        // A zero-width glyph gives empty fields and trailing newlines a real text layout.
-        value.push('\u{200b}');
-        let selected = HighlightStyle {
-            color: Some(rgb(surface).into()),
-            background_color: Some(rgb(accent).into()),
-            ..Default::default()
-        };
-        let caret = range.is_empty().then_some(range.start);
-        let text = StyledText::new(value)
-            .with_highlights((!range.is_empty()).then_some((range, selected)));
-        let layout = text.layout().clone();
-        let down = layout.clone();
-        let drag = layout.clone();
-        let release = |layout: TextLayout| {
-            cx.listener(move |r, event: &MouseUpEvent, _, cx| {
-                if std::mem::take(&mut r.field.dragging) {
-                    r.field.head = Some(hit(&layout, event.position, &stops(&r.edit), masked));
-                    cx.notify();
-                }
-            })
-        };
-        div()
-            .relative()
-            .w_full()
-            .flex_shrink_0()
-            .p_3()
-            .bg(rgb(soft))
-            .border_1()
-            .border_color(rgb(accent))
-            .rounded(px(13.))
-            .text_size(px(17.))
-            .line_height(px(26.))
-            .text_color(rgb(ink))
-            .cursor(CursorStyle::IBeam)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |r, e: &MouseDownEvent, _, cx| {
-                    let edges = stops(&r.edit);
-                    let i = hit(&down, e.position, &edges, masked);
-                    let anchor = r.field.endpoints(&edges).0;
-                    if e.click_count >= 3 {
-                        r.field.select(0, r.edit.len())
-                    } else if e.click_count == 2 && !masked {
-                        let (start, word) = r
-                            .edit
-                            .split_word_bound_indices()
-                            .find(|(j, w)| *j + w.len() > i)
-                            .unwrap_or((i, ""));
-                        r.field.select(start, start + word.len());
-                    } else {
-                        r.field
-                            .select(if e.modifiers.shift { anchor } else { i }, i)
-                    }
-                    r.field.dragging = e.click_count == 1;
-                    cx.notify();
-                }),
-            )
-            .on_mouse_move(cx.listener(move |r, e: &MouseMoveEvent, _, cx| {
-                if r.field.dragging && e.pressed_button == Some(MouseButton::Left) {
-                    let edges = stops(&r.edit);
-                    let i = hit(&drag, e.position, &edges, masked);
-                    r.field.head = Some(i);
-                    cx.notify();
-                }
-            }))
-            .on_mouse_up(MouseButton::Left, release(layout.clone()))
-            .on_mouse_up_out(MouseButton::Left, release(layout.clone()))
-            .child(text)
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |_, _, window, _| {
-                        if let Some(position) = caret.and_then(|i| layout.position_for_index(i)) {
-                            window.paint_quad(fill(
-                                Bounds::new(position, size(px(2.), px(25.))),
-                                rgb(accent),
-                            ));
-                        }
+    /// Type-to-search when a library control has focus. The focused field already
+    /// receives Rune's editing, clipboard and composition events directly.
+    pub(crate) fn field_key(&mut self, e: &KeyEvent, tx: &mut Tx) {
+        if !matches!(e.key, Key::Text(_)) || self.field_purpose().is_none() {
+            return;
+        }
+        self.sync_field(tx);
+        self.field.edit.key(e, None);
+        self.accept_edit();
+        tx.focus("reader-input", false);
+    }
+
+    pub(crate) fn edit_field(&self, _cx: &Cx<Self>) -> El {
+        let (_, _, _, ink, _, accent, soft) = PALETTES[self.s.theme];
+        let label = self.field_purpose().unwrap_or("Text");
+        let editor = text_input(&self.field.edit, TextStyle::new(17., 400.).lh(26.))
+            .key("reader-input")
+            .on_escape(|r: &mut Reader, tx| {
+                r.key(
+                    &KeyEvent {
+                        key: Key::Escape,
+                        mods: Default::default(),
                     },
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-            )
+                    tx,
+                );
+            })
+            .label(label)
+            .w_full()
+            .padding(12.)
+            .radius(13.)
+            .fill(Color::srgb(soft))
+            .color(Color::srgb(ink))
+            .border(1., Color::srgb(accent))
+            .caret_color(Color::srgb(accent))
+            .selection_style(highlight(self.s.theme))
+            .on_edit(|s: &mut Reader| &mut s.field.edit)
+            .on_input_change(|s: &mut Reader, _| s.accept_edit())
+            .on_submit(|s: &mut Reader, tx| {
+                s.accept_edit();
+                s.submit_field(tx);
+            });
+        if self.panel == Panel::Password || self.tutor.field == Some("port") {
+            editor.single_line()
+        } else {
+            editor.wrap_anywhere()
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rune::Mods;
+
     #[test]
     fn backwards_range_replaces_only_selected_text() {
-        let mut s = Selection::default();
-        let mut text = String::from("say hello");
-        s.move_or_delete(&mut text, "left", true, true);
-        let (a, h) = s.endpoints(&stops(&text));
-        s.replace(&mut text, h..a, "hi");
-        assert_eq!(text, "say hi");
-        assert_eq!(s.endpoints(&stops(&text)), (6, 6));
+        let mut field = Selection::default();
+        assert!(field.sync("Question", "say hello", false));
+        field.edit.set_selection(9, 4);
+        assert!(!field.sync("Question", "say hello", false));
+        assert_eq!(field.edit.selected(), "hello");
+        field.edit.insert("hi");
+        assert_eq!(field.edit.text, "say hi");
     }
+
     #[test]
     fn grapheme_navigation_and_deletion() {
-        let mut text = String::from("é👩‍💻e\u{301}");
-        let mut s = Selection::default();
-        s.move_or_delete(&mut text, "backspace", false, false);
-        assert_eq!(text, "é👩‍💻");
-        s.move_or_delete(&mut text, "left", true, false);
-        s.move_or_delete(&mut text, "delete", false, false);
-        assert_eq!(text, "é");
-        s.move_or_delete(&mut text, "home", false, false);
-        s.move_or_delete(&mut text, "delete", false, false);
-        assert!(text.is_empty());
+        let mut model = TextEdit::new("é👩‍💻e\u{301}");
+        let back = KeyEvent {
+            key: Key::Backspace,
+            mods: Mods::default(),
+        };
+        model.key(&back, None);
+        assert_eq!(model.text, "é👩‍💻e");
+        model.key(&back, None);
+        assert_eq!(model.text, "é👩‍💻");
+        model.key(&back, None);
+        assert_eq!(model.text, "é");
+        model.key(&back, None);
+        assert!(model.text.is_empty());
+    }
+
+    #[test]
+    fn passwords_use_secure_editor_and_cannot_copy() {
+        let mut field = Selection::default();
+        field.sync("Password", "secret", true);
+        assert!(field.edit.is_secure());
+        field.edit.set_selection(0, 6);
+        let copy = KeyEvent {
+            key: Key::Command('c'),
+            mods: Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        };
+        assert!(field.edit.key(&copy, None).copy.is_none());
+        field.sync("Question", "", false);
+        assert!(!field.edit.is_secure());
+        assert!(field.edit.text.is_empty());
     }
 }

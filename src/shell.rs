@@ -1,0 +1,305 @@
+use super::*;
+
+impl Reader {
+    pub(crate) fn view(&self, cx: &mut rune::Cx<Self>) -> rune::El {
+        use Cmd::*;
+        let viewport = cx.window_size();
+        self.serial.set(0);
+        let (_, bg, surface, ink, muted, accent, soft) = PALETTES[self.s.theme];
+        let home = self.book.is_none() && self.panel == Panel::Read;
+        let compact = viewport.0 < 940.;
+        let mut brand = rune::row()
+            .key("home-link")
+            .items_center()
+            .gap(8.)
+            .child(crate::icons::logo(
+                crate::icons::logo_svg(self.s.theme),
+                32.,
+            ))
+            .child(
+                text("FolioQuest", 19., wordmark(self.s.theme))
+                    .font(rune::TextStyle::new(19., 700.)),
+            );
+        let side = 160.;
+        if self.book.is_some() {
+            brand = brand.w(side);
+            if matches!(self.panel, Panel::Read | Panel::More) {
+                brand = brand
+                    .label("FolioQuest home")
+                    .cursor(rune::Cursor::Pointer)
+                    .radius(12.)
+                    .hover_fill(rgb(soft))
+                    .on_press(|r: &mut Self, tx: &mut rune::Tx| r.action(Home, tx));
+            }
+        }
+        let mut head = rune::row()
+            .items_center()
+            .gap(16.)
+            .padding(12.)
+            .fill(rgb(bg))
+            .child(brand);
+        let mut foot = row().flex_wrap().w_full().justify_center();
+        let mut progress = 0.;
+        if let Some(b) = &self.book {
+            let mut actions = rune::row().w(side).items_center().justify_end();
+            if self.panel == Panel::Read {
+                actions = actions.child(self.btn(cx, "More", Show(Panel::More), false));
+            }
+            head = head
+                .child(rune::row().grow(1.).min_w(0.).center().child(
+                    text(shorten(&b.title, if compact { 44 } else { 76 }), 14., muted).truncate(),
+                ))
+                .child(actions);
+            // The header tracks the paper. The footer tracks the next recall pause.
+            progress = (b.journal.at + 1) as f32 / b.ps.len() as f32;
+            if self.panel == Panel::Recall {
+                foot = foot
+                    .child(self.btn(
+                        cx,
+                        if self.visible { "Reread   R" } else { "Reread" },
+                        Restart,
+                        false,
+                    ))
+                    .child(self.btn(
+                        cx,
+                        if focus_neighbor(&b.ps, &b.journal, 1).is_none() {
+                            "Finish"
+                        } else {
+                            if self.visible {
+                                "Continue →"
+                            } else {
+                                "Continue"
+                            }
+                        },
+                        Continue,
+                        self.visible,
+                    ));
+            } else if self.panel == Panel::Source {
+                foot = foot
+                    .child(self.btn(cx, "Previous page", Page(-1), false))
+                    .child(self.btn(cx, "Next page", Page(1), false))
+            } else if self.s.mode == 3 && self.panel == Panel::Read {
+                foot = foot.child(self.btn(cx, "← Back", Next(-1), false));
+                let group = recall_group(&b.ps, &b.journal, self.s.interval);
+                if let Some((indices, total)) = &group {
+                    let step = indices.len();
+                    foot = foot.child(
+                        metadata(format!("Recall group  {step} / {total}"), 14., muted)
+                            .ml(8.)
+                            .mr(8.),
+                    )
+                }
+                foot = foot.child(self.btn(
+                    cx,
+                    if group.is_some_and(|(indices, total)| indices.len() == total) {
+                        "Recall →"
+                    } else if focus_neighbor(&b.ps, &b.journal, 1).is_none() {
+                        "End"
+                    } else {
+                        "Next →"
+                    },
+                    Next(1),
+                    true,
+                ));
+            } else if matches!(self.panel, Panel::Read | Panel::Pace | Panel::Challenge) {
+                foot = foot
+                    .child(self.btn(cx, "← Back", Next(-1), false))
+                    .child(metadata(
+                        format!("{} / {}", b.journal.at + 1, b.ps.len()),
+                        14.,
+                        muted,
+                    ))
+                    .child(self.btn(
+                        cx,
+                        if b.journal.at + 1 == b.ps.len() {
+                            "End"
+                        } else {
+                            "Next →"
+                        },
+                        Next(1),
+                        true,
+                    ));
+            }
+        } else {
+            let mut actions =
+                row().child(self.btn(cx, "Library", Library, self.panel == Panel::Library));
+            if !home {
+                actions = actions.child(self.btn(
+                    cx,
+                    "Recent",
+                    Show(Panel::Recent),
+                    self.panel == Panel::Recent,
+                ));
+            }
+            actions = actions.child(self.btn(
+                cx,
+                "Customize",
+                Show(Panel::Settings),
+                self.panel == Panel::Settings,
+            ));
+            if !home {
+                actions = actions.child(self.btn(cx, "Open PDF", Open, true));
+            }
+            head = head.justify_between().flex_wrap().child(actions);
+        }
+        if let Some(section) = self
+            .section
+            .filter(|_| matches!(self.panel, Panel::Settings | Panel::More))
+        {
+            foot = foot.child(self.btn(
+                cx,
+                if self.panel == Panel::More {
+                    "Back to More   Esc"
+                } else {
+                    "Back to Customize   Esc"
+                },
+                Section(section),
+                false,
+            ));
+            if self.book.is_some() {
+                foot = foot.child(self.btn(cx, "Back to reading", Show(Panel::Read), true));
+            }
+        } else if self.panel == Panel::Explain
+            && self.tutor.field.is_none()
+            && self.tutor.cancel.is_none()
+        {
+            let (label, action) = self.explanation_back();
+            foot = foot.child(self.btn(cx, format!("{label}   Esc"), action, false));
+        } else if !matches!(
+            self.panel,
+            Panel::Read | Panel::Recall | Panel::Help | Panel::Models | Panel::Providers
+        ) && self.tutor.field.is_none()
+            && self.tutor.cancel.is_none()
+        {
+            foot = foot.child(self.btn(
+                cx,
+                if self.book.is_some() {
+                    "Back to reading   Esc"
+                } else {
+                    "Close panel   Esc"
+                },
+                Show(Panel::Read),
+                false,
+            ))
+        }
+        let mut center = col().w_full().items_center().padding(20.);
+        // A minimum height centers short passages while long ones grow from the top.
+        if self.book.is_some()
+            && matches!(
+                self.panel,
+                Panel::Read | Panel::Recall | Panel::Split | Panel::Pace | Panel::Challenge
+            )
+        {
+            center = center.min_h_frac(1.).justify_center();
+        }
+        if !self.status.is_empty() {
+            center = center.child(
+                text(&self.status, 15., ink)
+                    .key("status")
+                    .fill(rgb(soft))
+                    .radius(8.)
+                    .padding(12.),
+            );
+        }
+        let pos = self.book.as_ref().map(|b| b.journal.at).unwrap_or(0);
+        let document = self
+            .book
+            .as_ref()
+            .and_then(|b| b.save_path.file_stem())
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let scroll_id = format!(
+            "scroll-{document}-{:?}-{pos}-{}-{}",
+            self.panel,
+            match self.panel {
+                Panel::Explain => format!(
+                    "{}-{}-{}-{}-{}-{:?}-{}-{:?}",
+                    self.s.explainer.task,
+                    self.tutor.shown,
+                    self.tutor.options,
+                    self.tutor.details,
+                    self.tutor.original,
+                    self.tutor.field,
+                    self.tutor.history.len(),
+                    self.tutor.section
+                ),
+                Panel::Library =>
+                    format!("{:?}-{:?}-{}", self.section, self.library_sort(), self.edit),
+                Panel::Map => self.offset.to_string(),
+                Panel::Split => self.word.to_string(),
+                Panel::More | Panel::Settings => format!("{:?}", self.section),
+                Panel::Recall => self.visible.to_string(),
+                _ => String::new(),
+            },
+            if self.panel == Panel::Explain {
+                self.tutor.generation as usize * 4
+                    + usize::from(!self.tutor.answer.is_empty())
+                    + 2 * usize::from(self.tutor.cancel.is_some())
+            } else if self.panel == Panel::Library {
+                self.offset
+            } else {
+                0
+            }
+        );
+        let (inset, width) = if home {
+            (0., home_width(viewport.0))
+        } else {
+            panel_geometry(viewport.0, self.s.width, self.panel)
+        };
+        center = center.child(
+            col()
+                .key("content")
+                .padding(inset)
+                .w(width + inset + inset)
+                .radius(40.)
+                .fill(rgb(match self.panel {
+                    Panel::Read if home => bg,
+                    Panel::Read | Panel::Pace | Panel::Split | Panel::Recall | Panel::Challenge => {
+                        TINT[self.s.theme]
+                    }
+                    Panel::Library => bg,
+                    _ => surface,
+                }))
+                .child(self.display(cx, width)),
+        );
+        let head = if home {
+            rune::row()
+                .w_full()
+                .justify_center()
+                .child(head.w(width + 24.))
+        } else {
+            head.w_full()
+        };
+        let mut shell = rune::col().w_full().h_full().fill(rgb(bg)).child(head);
+        if self.book.is_some() && self.panel == Panel::Read {
+            shell = shell.child(
+                rune::row()
+                    .h(4.)
+                    .w_full()
+                    .fill(rgb(soft))
+                    .child(rune::el().h_full().fill(rgb(accent)).w_frac(progress)),
+            );
+        }
+        shell
+            .child(
+                rune::col()
+                    .key(scroll_id)
+                    .w_full()
+                    .grow(1.)
+                    .min_h(0.)
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(center),
+            )
+            .child(
+                rune::col()
+                    .w_full()
+                    .items_center()
+                    .padding(12.)
+                    .fill(rgb(bg))
+                    .child(foot),
+            )
+            .children(self.lightbox(cx, viewport))
+    }
+}
