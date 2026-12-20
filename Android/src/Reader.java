@@ -7,7 +7,6 @@ import android.database.Cursor;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.pdf.PdfRenderer;
-import android.graphics.pdf.content.PdfPageTextContent;
 import android.net.Uri;
 import android.os.*;
 import android.provider.OpenableColumns;
@@ -606,10 +605,10 @@ public final class Reader extends Activity {
         work("Reading page "+(n+1)+"…",()->{
             try(PdfRenderer pdf=renderer(f);PdfRenderer.Page pg=pdf.openPage(n)){
                 int total=pdf.getPageCount();
-                StringBuilder raw=new StringBuilder();
-                try{for(PdfPageTextContent chunk:pg.getTextContents())raw.append(chunk.getText()).append('\n');}
-                catch(RuntimeException ignored){}
-                List<String> items=Passages.parsePage(raw.toString(),n+1);
+                String raw;
+                try{raw=PageQuality.extract(pg);}
+                catch(RuntimeException ignored){raw="";}
+                List<String> items=Passages.parsePage(raw,n+1);
                 PageQuality quality=items.isEmpty()?PageQuality.ORIGINAL:PageQuality.inspect(pg,raw);
                 if(quality==PageQuality.ORIGINAL)items.clear();
                 int index=at;
@@ -622,9 +621,9 @@ public final class Reader extends Activity {
                     page=n;pos=chosen;count=total;passages=items;part=-1;
                     savedScrollY=0;
                     if(onLoaded!=null)onLoaded.run();
-                    if(!source&&!items.isEmpty()&&restorePart>=0&&restorePart<pieces().length)part=restorePart;
+                    if(!source&&!items.isEmpty()&&!damagedPassage()&&restorePart>=0&&restorePart<pieces().length)part=restorePart;
                     read();
-                    if(resumeRecall&&!items.isEmpty())recall(true);
+                    if(resumeRecall&&!items.isEmpty()&&!damagedPassage())recall(true);
                 };
             }
         });
@@ -658,9 +657,7 @@ public final class Reader extends Activity {
                     int n=origin+(step%2==1?(step+1)/2:-step/2);
                     if(n<0||n>=total)continue;
                     try(PdfRenderer.Page pg=pdf.openPage(n)){
-                        StringBuilder raw=new StringBuilder();
-                        for(PdfPageTextContent chunk:pg.getTextContents())raw.append(chunk.getText()).append('\n');
-                        match.inspect(n,raw.toString());
+                        match.inspect(n,PageQuality.extract(pg));
                     }catch(RuntimeException ignored){}
                     if(!match.caption.isEmpty()&&(!match.description.isEmpty()||step>=4))break;
                 }
@@ -673,16 +670,17 @@ public final class Reader extends Activity {
         LinearLayout box=area();
         box.addView(metadata(match.name+" · Page "+(match.page+1)+" · Tap to zoom",palette.accent));
         if(match.caption.isEmpty())box.addView(text("No matching caption found. Showing the current page.",16,palette.muted,false));
-        else box.addView(text(match.caption,Math.min(size,22),palette.ink,false));
+        else if(!Passages.needsOriginal(match.caption))box.addView(text(match.caption,Math.min(size,22),palette.ink,false));
         original(box,match.page);
-        if(!match.description.isEmpty()){
+        if(!match.description.isEmpty()&&!Passages.needsOriginal(match.description)){
             box.addView(metadata("In the paper · Page "+(match.descriptionPage+1),palette.accent));
             box.addView(text(match.description,Math.min(size,22),palette.ink,false));
         }
         box.addView(text(match.name.startsWith("Table")?
             "Pick one column. What does it measure, and how does it differ across rows?":
             "Start with the labels. Which detail in the image helps explain the passage?",17,palette.muted,false));
-        if(!match.caption.isEmpty()||!match.description.isEmpty())
+        if((!match.caption.isEmpty()||!match.description.isEmpty())&&
+                !Passages.needsOriginal(match.caption)&&!Passages.needsOriginal(match.description))
             action(box,"Explain the text",0,false,()->new Ask(this,match).show());
         action(root,"Return to passage",R.drawable.ic_back,true,this::returnToPassage);
     }
@@ -742,7 +740,7 @@ public final class Reader extends Activity {
     }
     void read(){
         start("read","FolioQuest");
-        changePassage();
+        paintPassage();
         root.addView(new RunePanel(this,RunePanel.NAV,"","","",false,null),FILL,WRAP);
         if(readingPanel!=null)restorePosition(readingPanel);
     }
@@ -759,12 +757,25 @@ public final class Reader extends Activity {
             }
         });
     }
+    private boolean damagedPassage(){
+        return !passages.isEmpty()&&Passages.needsOriginal(passages.get(pos));
+    }
     void changePassage(){
+        // Reuse the text panel between passages. Rebuild the screen when
+        // entering or leaving an image so late bitmap callbacks are retired.
+        if(readingPanel==null||source||passages.isEmpty()||damagedPassage())read();
+        else paintPassage();
+    }
+    private void paintPassage(){
         // A scan has no passage index. Keep the user's reading mode for the next text page.
         prefs.edit().putInt(key+"page",page).putInt(key+"count",count).putInt(key+"pos",passages.isEmpty()?-2:pos)
             .putBoolean(key+"source",source).putInt(key+"part",part).apply();
         String progress="Page "+(page+1)+" of "+count;
-        if(source||passages.isEmpty()){
+        boolean damaged=damagedPassage();
+        // A damaged passage uses a page image in place of broken symbols.
+        // Do not turn on page navigation: Next still resumes the next idea.
+        if(source||passages.isEmpty()||damaged){
+            if(damaged&&!source)progress+=" · Passage "+(pos+1)+" · Original page";
             area().addView(new RunePanel(this,RunePanel.SOURCE,
                 progress+(passages.isEmpty()?" · Original page":""),"","",false,null),FILL,WRAP);
         }else{
@@ -773,7 +784,7 @@ public final class Reader extends Activity {
             String body=part>=0?pieces()[part]:passages.get(pos);
             // Offer the page at the end of possibly truncated text, without
             // repeating a warning on every passage of an illustrated page.
-            if(ref==null&&(checkOriginal&&pos==passages.size()-1||Passages.needsOriginal(body))){
+            if(ref==null&&checkOriginal&&pos==passages.size()-1){
                 ref=RunePanel.ORIGINAL;
             }
             if(readingPanel==null){
@@ -787,7 +798,10 @@ public final class Reader extends Activity {
     }
     void move(int dir){
         if(part>=0){part+=dir;if(part<0||part>=pieces().length)part=-1;changePassage();return;}
-        if(!source&&pos+dir>=0&&pos+dir<passages.size()){pos+=dir;changePassage();return;}
+        if(!source&&!passages.isEmpty()){
+            int next=Passages.adjacent(passages,pos,dir);
+            if(next>=0&&next<passages.size()){pos=next;changePassage();return;}
+        }
         if(page+dir>=0&&page+dir<count)load(page+dir,dir>0?0:Integer.MAX_VALUE);
         else notice(dir>0?"End of paper":"First page");
     }
@@ -872,7 +886,7 @@ public final class Reader extends Activity {
     }
     void toolsMenu(boolean pageTools){
         Dialog dialog=new Dialog(this);
-        String mode=pageTools?"page":passages.isEmpty()?"scan":source?"source":part>=0?"part":"prose";
+        String mode=pageTools?"page":passages.isEmpty()||!source&&damagedPassage()?"scan":source?"source":part>=0?"part":"prose";
         if(pageTools)dialog.setOnCancelListener(d->more());
         String position="Page "+(page+1);
         if(!source&&!passages.isEmpty())position+=" · Passage "+(pos+1);

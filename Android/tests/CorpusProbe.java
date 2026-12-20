@@ -5,7 +5,6 @@ import android.os.*;
 import android.content.Intent;
 import android.graphics.*;
 import android.graphics.pdf.PdfRenderer;
-import android.graphics.pdf.content.PdfPageTextContent;
 import android.widget.TextView;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -96,7 +95,7 @@ public final class CorpusProbe extends Activity {
     static JSONObject check(File file,int id)throws JSONException{
         long start=SystemClock.elapsedRealtime();
         JSONArray errors=new JSONArray();
-        JSONArray quality=new JSONArray(),blankPages=new JSONArray(),nonspace=new JSONArray(),pageFigures=new JSONArray();
+        JSONArray damaged=new JSONArray(),quality=new JSONArray(),blankPages=new JSONArray(),nonspace=new JSONArray(),pageFigures=new JSONArray();
         String hash="";
         int labelsChecked=0,labelsWithCaption=0,labelsWithDescription=0;
         int pages=0,rendered=0,extracted=0,parsed=0,empty=0,characters=0,passages=0,links=0,figures=0,captions=0,descriptions=0;
@@ -125,7 +124,7 @@ public final class CorpusProbe extends Activity {
                     }catch(Exception e){error(errors,i+1,"render",e);}
                     StringBuilder raw=new StringBuilder();
                     try{
-                        for(PdfPageTextContent chunk:page.getTextContents())raw.append(chunk.getText()).append('\n');
+                        raw.append(PageQuality.extract(page));
                         int chars=0;
                         for(int j=0;j<raw.length();){
                             int cp=raw.codePointAt(j);j+=Character.charCount(cp);
@@ -138,6 +137,7 @@ public final class CorpusProbe extends Activity {
                     try{
                         parts=Passages.parsePage(raw.toString(),i+1);
                         if(parts.isEmpty())empty++;
+                        for(String part:parts)if(Passages.needsOriginal(part)){damaged.put(i+1);break;}
                         quality.put(i,(parts.isEmpty()?PageQuality.ORIGINAL:PageQuality.inspect(page,raw)).name());
                         passages+=parts.size();parsed++;
                     }catch(Exception e){error(errors,i+1,"parse",e);continue;}
@@ -169,7 +169,7 @@ public final class CorpusProbe extends Activity {
         }catch(Exception e){error(errors,0,"document",e);}
         finally{bitmap.recycle();}
         return new JSONObject().put("id",id).put("pages",pages).put("rendered",rendered)
-            .put("sha256",hash).put("blankPages",blankPages).put("nonspace",nonspace).put("quality",quality)
+            .put("sha256",hash).put("blankPages",blankPages).put("nonspace",nonspace).put("quality",quality).put("damaged",damaged)
             .put("labelsChecked",labelsChecked).put("labelsWithCaption",labelsWithCaption)
             .put("labelsWithDescription",labelsWithDescription).put("pageFigures",pageFigures)
             .put("extracted",extracted).put("parsed",parsed).put("empty",empty).put("characters",characters)

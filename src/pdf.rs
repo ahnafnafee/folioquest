@@ -36,6 +36,9 @@ functions! {
  FPDF_ClosePage(Handle)->();
  FPDF_CloseDocument(Handle)->();
  FPDFText_LoadPage(Handle)->Handle;
+ FPDF_PageToDevice(Handle,i32,i32,i32,i32,i32,f64,f64,*mut i32,*mut i32)->i32;
+ FPDFText_CountChars(Handle)->i32;
+ FPDFText_GetUnicode(Handle,i32)->u32;
  FPDFText_GetBoundedText(Handle,f64,f64,f64,f64,*mut u16,i32)->i32;
  FPDFText_ClosePage(Handle)->();
  FPDFText_FindStart(Handle,*const u16,u32,i32)->Handle;
@@ -222,7 +225,16 @@ pub fn raster(data: &[u8], pass: &str, n: usize, target: &Path) -> Result<(u32, 
 }
 // Locate the caption in PDF coordinates. A source-page fallback is preferable
 // to showing an unrelated diagram on a page with several illustrations.
-fn anchor(a: &Api, p: Handle, caption: &str, h: f64) -> Option<f64> {
+fn device_point(a: &Api, p: Handle, size: (i32, i32), x: f64, y: f64) -> Option<(i32, i32)> {
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    let (mut dx, mut dy) = (0, 0);
+    let ok = unsafe { (a.FPDF_PageToDevice)(p, 0, 0, size.0, size.1, 0, x, y, &mut dx, &mut dy) };
+    (ok != 0 && (0..=size.0).contains(&dx) && (0..=size.1).contains(&dy)).then_some((dx, dy))
+}
+
+fn anchor(a: &Api, p: Handle, caption: &str, size: (i32, i32)) -> Option<f64> {
     unsafe {
         if (a.FPDFPage_GetRotation)(p) != 0 {
             return None;
@@ -254,7 +266,7 @@ fn anchor(a: &Api, p: Handle, caption: &str, h: f64) -> Option<f64> {
         {
             return None;
         }
-        Some(h - t)
+        Some(device_point(a, p, size, l, t)?.1 as f64)
     }
 }
 fn band(rgb: &[u8], width: usize, top: f64, scale: f64, table: bool) -> Option<(usize, usize)> {
@@ -304,7 +316,106 @@ fn band(rgb: &[u8], width: usize, top: f64, scale: f64, table: bool) -> Option<(
     } else {
         (y.saturating_sub(far + px(7.)), y + px(22.))
     };
-    Some((start, end.min(rows)))
+    let end = end.min(rows);
+    // Padding at the caption edge can cut through a wrapped caption or
+    // through a second column. If a short search cannot find a clean edge,
+    // keep the page intact. A nearly page-sized crop with content on both
+    // sides has little zoom benefit and can lose chart headings or legends.
+    let clear = |edge: usize| !(edge.saturating_sub(1)..(edge + 2).min(rows)).any(ink);
+    let start = (start.saturating_sub(px(12.))..=start)
+        .rev()
+        .find(|&n| n == 0 || clear(n))?;
+    let end = (end..=(end + px(12.)).min(rows)).find(|&n| n == rows || clear(n))?;
+    if (end - start) * 10 >= rows * 7 && (0..start).any(ink) && (end..rows).any(ink) {
+        return None;
+    }
+    Some((start, end))
+}
+
+// Keep the printed symbols in context. Only crop when every non-space
+// character matches a unique run on the page, including the damaged ones.
+fn printed_bounds(
+    a: &Api,
+    p: Handle,
+    passage: &str,
+    size: (i32, i32),
+) -> Option<(f64, f64, f64, f64)> {
+    let visible = |c: char| !c.is_whitespace() && !matches!(c, '\0' | '\u{2}' | '\u{ad}');
+    let needle: String = passage.chars().filter(|&c| visible(c)).collect();
+    if needle.chars().count() < 4 {
+        return None;
+    }
+    unsafe {
+        if (a.FPDFPage_GetRotation)(p) != 0 {
+            return None;
+        }
+        let raw = (a.FPDFText_LoadPage)(p);
+        if raw.is_null() {
+            return None;
+        }
+        let layer = Owned(raw, a.FPDFText_ClosePage);
+        let count = (a.FPDFText_CountChars)(layer.0);
+        if !(1..=250_000).contains(&count) {
+            return None;
+        }
+        let mut line = String::new();
+        let mut indices = Vec::new();
+        for i in 0..count {
+            let c = char::from_u32((a.FPDFText_GetUnicode)(layer.0, i)).unwrap_or('�');
+            if visible(c) {
+                indices.push((line.len(), i));
+                line.push(c);
+            }
+        }
+        let start = line.find(&needle)?;
+        if line.rfind(&needle)? != start {
+            return None;
+        }
+        let mut bounds = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for (_, i) in indices
+            .into_iter()
+            .filter(|(offset, _)| (start..start + needle.len()).contains(offset))
+        {
+            let (mut l, mut r, mut b, mut t) = (0., 0., 0., 0.);
+            if (a.FPDFText_GetCharBox)(layer.0, i, &mut l, &mut r, &mut b, &mut t) == 0
+                || ![l, r, b, t].iter().all(|v| v.is_finite())
+                || r < l
+                || t < b
+            {
+                return None;
+            }
+            bounds = (
+                bounds.0.min(l),
+                bounds.1.min(b),
+                bounds.2.max(r),
+                bounds.3.max(t),
+            );
+        }
+        let (l, b, r, t) = bounds;
+        let (left, top) = device_point(a, p, size, l, t)?;
+        let (right, bottom) = device_point(a, p, size, r, b)?;
+        (right > left && bottom > top).then_some((
+            left as f64,
+            top as f64,
+            right as f64,
+            bottom as f64,
+        ))
+    }
+}
+
+pub fn render_passage(
+    data: &[u8],
+    pass: &str,
+    n: usize,
+    target: &Path,
+    passage: &str,
+) -> Result<(u32, u32)> {
+    render_region(data, pass, n, target, None, Some(passage))
 }
 pub fn render_figure(
     data: &[u8],
@@ -312,6 +423,17 @@ pub fn render_figure(
     n: usize,
     target: &Path,
     figure: Option<(&str, bool)>,
+) -> Result<(u32, u32)> {
+    render_region(data, pass, n, target, figure, None)
+}
+
+fn render_region(
+    data: &[u8],
+    pass: &str,
+    n: usize,
+    target: &Path,
+    figure: Option<(&str, bool)>,
+    passage: Option<&str>,
 ) -> Result<(u32, u32)> {
     with_doc(data, pass, |a, d, count| {
         ensure!(n < count, "Invalid page");
@@ -340,27 +462,81 @@ pub fn render_figure(
                     rgb.extend_from_slice(&[c[2], c[1], c[0]])
                 }
             }
+            if let Some((l, t, r, b)) =
+                passage.and_then(|line| printed_bounds(a, p.0, line, (x, y)))
+            {
+                let left = (l - 14. * s).floor() as usize;
+                let right = ((r + 14. * s).ceil() as usize).min(x as usize);
+                // Snap to the nearest whitespace outside the matched glyphs.
+                // A fixed margin often bisects the preceding or following line.
+                let clear = |y: usize| {
+                    let row = y * x as usize;
+                    rgb[(row + left) * 3..(row + right) * 3]
+                        .iter()
+                        .all(|&v| v >= 235)
+                };
+                let cap = y as usize;
+                let radius = (18. * s).ceil() as usize;
+                let first = t as usize;
+                let last = b as usize;
+                let top = (first.saturating_sub(radius)..first)
+                    .rev()
+                    .find(|&i| clear(i) && i > 0 && clear(i - 1));
+                let bottom = (last..(last + radius).min(cap))
+                    .find(|&i| clear(i) && i + 1 < cap && clear(i + 1));
+                let top = top.unwrap_or(0);
+                let bottom = bottom.map(|v| v + 1).unwrap_or(cap);
+                if (top == 0 && first > radius) || (bottom == cap && last + radius < cap) {
+                    return write_rgb(target, &rgb, x as u32, y as u32);
+                }
+                if left < right && top < bottom {
+                    let mut crop = Vec::with_capacity((right - left) * (bottom - top) * 3);
+                    for row in top..bottom {
+                        crop.extend_from_slice(
+                            &rgb[(row * x as usize + left) * 3..(row * x as usize + right) * 3],
+                        );
+                    }
+                    if crop.iter().any(|&v| v < 235) {
+                        return write_rgb(
+                            target,
+                            &crop,
+                            (right - left) as u32,
+                            (bottom - top) as u32,
+                        );
+                    }
+                }
+            }
             let (start, end) = figure
                 .and_then(|(caption, table)| {
-                    band(&rgb, x as usize, anchor(a, p.0, caption, h)?, s, table)
+                    band(
+                        &rgb,
+                        x as usize,
+                        anchor(a, p.0, caption, (x, y))? / s,
+                        s,
+                        table,
+                    )
                 })
                 .unwrap_or((0, y as usize));
             let rgb = &rgb[start * x as usize * 3..end * x as usize * 3];
             let y = end - start;
-            let mut png = png::Encoder::new(
-                std::io::BufWriter::new(std::fs::File::create(target)?),
-                x as u32,
-                y as u32,
-            );
-            png.set_color(png::ColorType::Rgb);
-            png.set_depth(png::BitDepth::Eight);
-            png.set_compression(png::Compression::Fast);
-            let mut writer = png.write_header()?;
-            writer.write_image_data(&rgb)?;
-            writer.finish()?;
-            Ok((x as u32, y as u32))
+            write_rgb(target, rgb, x as u32, y as u32)
         }
     })
+}
+
+fn write_rgb(target: &Path, rgb: &[u8], x: u32, y: u32) -> Result<(u32, u32)> {
+    let mut png = png::Encoder::new(
+        std::io::BufWriter::new(std::fs::File::create(target)?),
+        x,
+        y,
+    );
+    png.set_color(png::ColorType::Rgb);
+    png.set_depth(png::BitDepth::Eight);
+    png.set_compression(png::Compression::Fast);
+    let mut writer = png.write_header()?;
+    writer.write_image_data(rgb)?;
+    writer.finish()?;
+    Ok((x, y))
 }
 
 #[cfg(test)]
@@ -484,6 +660,12 @@ mod tests {
         assert!(raw[2].contains("FINAL PAGE"));
         let dir = tempfile::tempdir()?;
         let target = dir.path().join("page.png");
+        let full = raster(data, "", 0, &target)?;
+        let snippet = render_passage(data, "", 0, &target, "LEFT COLUMN")?;
+        assert!(snippet.0 < full.0 && snippet.1 < full.1);
+        for ambiguous in ["COLUMN", "not printed here", ""] {
+            assert_eq!(render_passage(data, "", 0, &target, ambiguous)?, full);
+        }
         let size = raster(data, "", 1, &target)?;
         assert!(size.0 > 0 && size.1 > 0);
         assert!(std::fs::metadata(target)?.len() > 100);

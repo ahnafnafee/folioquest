@@ -34,6 +34,11 @@ def review(win, ref, counts):
         issues.append("low_text_coverage")
     texts = [p["text"] for p in win["passages"]]
     counts["passages"] += len(texts)
+    previews = win.get("printed", [])
+    expected = sum(1 for p in win["passages"] if p["blank"] or INVALID.search(p["text"]))
+    if len(previews) < expected or any(min(size) <= 0 for size in previews):
+        issues.append("printed_preview_error")
+    counts["printed_previews"] += len(previews)
     if any(INVALID.search(t) for t in texts):
         issues.append("unmapped_glyph")
     if any("�" in t or "\uff00" in t for t in texts):

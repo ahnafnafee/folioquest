@@ -95,6 +95,20 @@ fn wheel_keeps_pointer_anchor_and_respects_edges() {
 }
 
 impl Reader {
+    // A printed passage is local to the reading panel. Keep it distinct from
+    // diagram attachments, even when the sentence also references a figure.
+    fn printed_key(&self) -> Option<PathBuf> {
+        let b = self.book.as_ref()?;
+        (self.panel == Panel::Read && b.current().printed()).then(|| {
+            b.temp.path().join(format!(
+                "printed-{}-{}-{}.png",
+                b.current().page,
+                b.journal.at,
+                blake3::hash(b.current().text.as_bytes())
+            ))
+        })
+    }
+
     fn figure_key(&self) -> Option<PathBuf> {
         let book = self.book.as_ref()?;
         let figure = book.diagram()?;
@@ -135,7 +149,8 @@ impl Reader {
             cache.expanded = None;
             return changed;
         }
-        let Some(path) = self.figure_key() else {
+        let printed = self.printed_key();
+        let Some(path) = printed.clone().or_else(|| self.figure_key()) else {
             self.diagram_cache.expanded = None;
             return changed;
         };
@@ -153,22 +168,70 @@ impl Reader {
         if cache.sizes.contains_key(&path) {
             return changed;
         }
-        let Some(figure) = book.diagram().cloned() else {
-            return changed;
-        };
+        let figure = book.diagram().cloned();
+        let at = book.journal.at;
+        let part = printed.map(|_| book.current().clone());
         let bytes = book.data.clone();
         let password = book.password.clone();
         let (sender, rx) = mpsc::channel();
         cache.loading = Some((path.clone(), rx));
         std::thread::spawn(move || {
-            let size = figure
-                .render(&bytes, &password, &path)
-                .ok()
-                .filter(|(w, h)| *w > 0 && *h > 0);
+            let size = if let Some(part) = part {
+                if part.blank || figure.as_ref().is_some_and(|d| d.at == at) {
+                    crate::pdf::raster(&bytes, &password, part.page, &path)
+                } else {
+                    crate::pdf::render_passage(&bytes, &password, part.page, &path, &part.text)
+                }
+            } else if let Some(figure) = figure {
+                figure.render(&bytes, &password, &path)
+            } else {
+                return;
+            }
+            .ok()
+            .filter(|(w, h)| *w > 0 && *h > 0);
             let _ = sender.send(size);
         });
         tx.wake_after(Duration::from_millis(16));
         changed
+    }
+
+    pub(super) fn printed_view(&self, cx: &Cx<Self>, width: f32) -> El {
+        let Some(path) = self.printed_key() else {
+            return el();
+        };
+        let (_, _, _, ink, muted, accent, _) = PALETTES[self.s.theme];
+        let mut body = col().w(width).items_center().gap(10.);
+        match self.diagram_cache.sizes.get(&path) {
+            Some(Some((w, h))) => {
+                let image_width = width.min(*w as f32);
+                body = body.child(
+                    rune::col()
+                        .key("printed-zoom")
+                        .items_center()
+                        .gap(8.)
+                        .cursor(Cursor::Pointer)
+                        .label("Enlarge original text")
+                        .child(source_image(
+                            &path,
+                            image_width,
+                            image_width * *h as f32 / *w as f32,
+                        ))
+                        .child(
+                            row()
+                                .items_center()
+                                .child(icon("maximize-2", accent, 16.))
+                                .child(text("Enlarge", 14., accent)),
+                        )
+                        .on_press(move |r: &mut Reader, tx: &mut Tx| {
+                            r.diagram_cache.expanded = Some(path.clone());
+                            r.lightbox_key("0", tx);
+                        }),
+                );
+            }
+            Some(None) => body = body.child(text("Could not display the printed text.", 16., ink)),
+            None => body = body.child(text("Loading original text…", 16., muted)),
+        }
+        body.child(self.btn(cx, "Original page and OCR", Cmd::Show(Panel::Source), false))
     }
 
     pub(super) fn diagram_view(&self, cx: &Cx<Self>, width: f32, explaining: bool) -> El {
@@ -241,6 +304,7 @@ impl Reader {
         }
         if !explaining
             && !figure.caption.is_empty()
+            && !needs_original(&figure.caption)
             && !book.current().text.contains(&figure.caption)
         {
             body = body.child(text(&figure.caption, 16., ink));
@@ -286,7 +350,13 @@ impl Reader {
         let cache = &self.diagram_cache;
         let path = cache.expanded.as_ref()?;
         let &(iw, ih) = cache.sizes.get(path)?.as_ref()?;
-        let figure = self.book.as_ref()?.diagram()?;
+        let book = self.book.as_ref()?;
+        let title = if self.printed_key().as_ref() == Some(path) {
+            format!("Original    ·    Page {}", book.current().page + 1)
+        } else {
+            let figure = book.diagram()?;
+            format!("{}    ·    Page {}", figure.label, figure.page + 1)
+        };
         let (_, _, surface, ink, _, accent, soft) = PALETTES[self.s.theme];
         let frame_w = (viewport.0 - 32.).max(1.);
         let frame_h = (viewport.1 - 96.).max(1.);
@@ -325,14 +395,7 @@ impl Reader {
             .radius(27.)
             .fill(rgb(surface))
             .hit()
-            .child(
-                metadata(
-                    format!("{}    ·    Page {}", figure.label, figure.page + 1),
-                    17.,
-                    ink,
-                )
-                .grow(1.),
-            )
+            .child(metadata(title, 17., ink).grow(1.))
             .child(control("zoom-out", "-", ""))
             .child(metadata(format!("{:.0}%", cache.zoom * 100.), 16., ink).w(54.))
             .child(control("zoom-in", "+", ""))

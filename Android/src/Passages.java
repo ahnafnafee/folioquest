@@ -41,6 +41,16 @@ final class Passages {
         result.replaceAll(Passages::repairPunctuation);
         return result;
     }
+    // One page image covers a whole run of unreadable formula fragments.
+    // Keep the underlying indices for the contents list and saved locations.
+    static int adjacent(List<String> items,int pos,int direction){
+        if(direction!=1&&direction!=-1)throw new IllegalArgumentException("Expected previous or next");
+        int next=pos+direction;
+        if(needsOriginal(items.get(pos))){
+            while(next>=0&&next<items.size()&&needsOriginal(items.get(next)))next+=direction;
+        }
+        return next;
+    }
     static boolean needsOriginal(String text){
         for(int i=0;i<text.length();i++){
             char c=text.charAt(i);

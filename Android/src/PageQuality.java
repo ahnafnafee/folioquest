@@ -3,10 +3,43 @@ package app.folioquest.reader;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.pdf.PdfRenderer;
+import android.graphics.pdf.content.PdfPageTextContent;
+import android.graphics.pdf.models.selection.PageSelection;
+import android.graphics.pdf.models.selection.SelectionBoundary;
 
 /** Review the visible page before relying on its extracted text. */
 enum PageQuality {
     PROSE, CHECK_ORIGINAL, ORIGINAL;
+
+    // Android can stop a page string at the first embedded NUL in an
+    // equation. Native selection still addresses the rest by character index.
+    static String extract(PdfRenderer.Page page){
+        StringBuilder text=new StringBuilder();
+        for(PdfPageTextContent chunk:page.getTextContents()){
+            if(text.length()>0)text.append('\n');
+            text.append(chunk.getText());
+        }
+        // Bound retries and allocation even on malformed fonts.
+        int gap=1;
+        for(int attempt=0;attempt<64&&text.length()+gap<65536;attempt++){
+            int start=text.length()+gap;
+            try{
+                PageSelection tail=page.selectContent(new SelectionBoundary(start),new SelectionBoundary(65536));
+                if(tail==null){
+                    // Some equations contain several consecutive unmapped glyphs.
+                    if(++gap<=8&&(text.length()<512||text.indexOf("\ufffd")>=0))continue;
+                    break;
+                }
+                StringBuilder suffix=new StringBuilder();
+                for(PdfPageTextContent chunk:tail.getSelectedTextContents())suffix.append(chunk.getText());
+                if(suffix.length()==0){if(++gap<=8)continue;break;}
+                if(suffix.length()>65536-start||text.toString().contentEquals(suffix))break;
+                for(int i=0;i<gap;i++)text.append('\ufffd');
+                text.append(suffix);gap=1;
+            }catch(RuntimeException unavailable){break;}
+        }
+        return text.toString();
+    }
 
     static PageQuality inspect(PdfRenderer.Page page,CharSequence text){
         if(text.length()==0)return ORIGINAL;

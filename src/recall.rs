@@ -60,7 +60,7 @@ pub(crate) fn recall_group(
     interval: usize,
 ) -> Option<(Vec<usize>, usize)> {
     let first = abstract_start(ps).unwrap_or(0);
-    if interval == 0 || j.at < first || ps.get(j.at)?.blank {
+    if interval == 0 || j.at < first || ps.get(j.at)?.printed() {
         return None;
     }
     let repeated = pages::running_titles(ps);
@@ -80,7 +80,7 @@ pub(crate) fn recall_group(
     let start = j.start.min(j.at).max(first);
     let mut indices: Vec<_> = (start..=j.at)
         .rev()
-        .take_while(|&n| !ps[n].blank)
+        .take_while(|&n| !ps[n].printed())
         .filter(counts)
         .take(interval + 1)
         .collect();
@@ -89,7 +89,7 @@ pub(crate) fn recall_group(
     }
     indices.reverse();
     let remaining = (j.at + 1..ps.len())
-        .take_while(|&n| !ps[n].blank)
+        .take_while(|&n| !ps[n].printed())
         .filter(counts)
         .take(interval - indices.len())
         .count();

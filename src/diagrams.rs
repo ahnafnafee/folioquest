@@ -69,15 +69,18 @@ fn label(s: &str) -> Option<(String, &str)> {
     }
     Some((format!("{kind} {}", &num[..end]), &num[end..]))
 }
-fn references(s: &str) -> impl Iterator<Item = String> + '_ {
+fn labels(s: &str) -> impl Iterator<Item = (usize, String, &str)> + '_ {
     s.char_indices().filter_map(move |(pos, c)| {
         if !matches!(c, 'f' | 'F' | 'ﬁ' | 't' | 'T' | 'd' | 'D' | 'c' | 'C')
             || s[..pos].ends_with(char::is_alphanumeric)
         {
             return None;
         }
-        label(&s[pos..]).map(|(id, _)| id)
+        label(&s[pos..]).map(|(id, tail)| (pos, id, tail))
     })
+}
+fn references(s: &str) -> impl Iterator<Item = String> + '_ {
+    labels(s).map(|(_, id, _)| id)
 }
 fn mentions(s: &str, tag: &str) -> bool {
     references(s).any(|id| id.eq_ignore_ascii_case(tag))
@@ -100,6 +103,91 @@ fn numeric_row(row: &str) -> bool {
         .take(2)
         .count()
         == 2
+}
+// PDF text order can run a caption into a header, another caption, or a
+// soft hyphen at a column break. These are poor anchors for cropping. Only
+// accept strong structural cues, and never displace a regular caption.
+fn citation_prefix(prefix: &str) -> bool {
+    prefix.split_whitespace().next_back().is_some_and(|word| {
+        matches!(
+            word,
+            "in" | "see"
+                | "of"
+                | "from"
+                | "to"
+                | "and"
+                | "as"
+                | "under"
+                | "on"
+                | "by"
+                | "for"
+                | "at"
+                | "is"
+                | "also"
+        )
+    })
+}
+// OCR may insert spaces within a label. Repair the keyword only and
+// require both a valid identifier and a caption separator.
+fn spaced_label(row: &str) -> Option<(String, &str)> {
+    let kind = match row.as_bytes().first()? {
+        b'F' | b'f' => "figure",
+        b'T' | b't' => "table",
+        _ => return None,
+    };
+    let mut rest = row;
+    for c in kind.bytes() {
+        rest = rest.trim_start();
+        if !rest.as_bytes().first()?.eq_ignore_ascii_case(&c) {
+            return None;
+        }
+        rest = &rest[1..];
+    }
+    if row.len() - rest.len() == kind.len() || !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let normalized = format!("{kind}{rest}");
+    let (tag, tail) = label(&normalized)?;
+    tail.trim_start()
+        .starts_with(['.', ':', '-', '–', '—', '|'])
+        .then(|| (tag, &row[row.len() - tail.len()..]))
+}
+fn extra_caption(row: &str, pos: usize, tail: &str, next: Option<&&str>) -> bool {
+    let prefix = row[..pos].trim_end();
+    let rest = tail.trim();
+    if prefix.ends_with(['\u{2}', '\u{ad}']) {
+        return true;
+    }
+    if pos == 0 {
+        return rest.is_empty()
+            || rest == ":"
+            || rest.eq_ignore_ascii_case("(continued)")
+            || rest.split_once(", ").is_some_and(|(a, b)| {
+                a.len() == 1
+                    && a.starts_with(char::is_lowercase)
+                    && b.split_whitespace()
+                        .next()
+                        .is_some_and(|s| s.len() == 1 && s.starts_with(char::is_lowercase))
+            });
+    }
+    if citation_prefix(prefix) {
+        return false;
+    }
+    // A chart title can be extracted twice, once interrupted by the
+    // label and again, intact, immediately above the axis values.
+    if prefix.len() >= 20 && next.is_some_and(|s| s.chars().take(16).eq(prefix.chars().take(16))) {
+        return true;
+    }
+    let title = rest.strip_prefix('.').or_else(|| rest.strip_prefix(':'));
+    title.is_some_and(|s| s.trim_start().starts_with(char::is_uppercase))
+        && (rest.starts_with(':')
+            || label(prefix).is_some()
+            || (prefix.split_whitespace().count() <= 7
+                && (prefix.ends_with(char::is_numeric)
+                    || prefix.starts_with(char::is_numeric)
+                    || prefix.chars().filter(|c| c.is_ascii_punctuation()).count() >= 5
+                    || (prefix.chars().all(char::is_alphabetic)
+                        && row[pos..].starts_with("Fig. ")))))
 }
 pub fn index(raw: &[String], ps: &[Passage], journal: &Journal) -> Vec<Diagram> {
     let mut out = vec![];
@@ -219,6 +307,55 @@ pub fn index(raw: &[String], ps: &[Passage], journal: &Journal) -> Vec<Diagram> 
                 });
             }
         }
+        for (line, row) in rows.iter().enumerate() {
+            let spaced = spaced_label(row).map(|(tag, tail)| (0, tag, tail));
+            for (pos, tag, tail) in labels(row).chain(spaced) {
+                if !(pos == 0 && label(row).is_none())
+                    && !extra_caption(row, pos, tail, rows.get(line + 1))
+                    || out[first_figure..].iter().any(|d| d.label == tag)
+                    || (pos == 0
+                        && tail.trim().is_empty()
+                        && line > 0
+                        && citation_prefix(rows[line - 1]))
+                {
+                    continue;
+                }
+                let normalized = row[pos..row.len() - tail.len()]
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let literal = normalized.as_str();
+                let Some(at) = (start..end)
+                    .find(|&i| ps[i].text.trim() == literal)
+                    .or_else(|| {
+                        (start..end).find(|&i| {
+                            ps[i].text.match_indices(literal).any(|(at, _)| {
+                                !ps[i].text[at + literal.len()..].starts_with(char::is_alphanumeric)
+                            })
+                        })
+                    })
+                    .or_else(|| {
+                        // An embedded abbreviation can split across passages.
+                        let title = tail.trim_start_matches(['.', ':', ' ']);
+                        (title.chars().count() >= 18)
+                            .then(|| {
+                                let key = title.chars().take(18).collect::<String>();
+                                (start..end).find(|&i| ps[i].text.starts_with(&key))
+                            })
+                            .flatten()
+                    })
+                else {
+                    continue;
+                };
+                out.push(Diagram {
+                    page,
+                    at,
+                    label: tag,
+                    caption: row[pos..].chars().take(240).collect(),
+                    full_page: true,
+                });
+            }
+        }
         // Multiple captions can be merged into a single passage. The reader
         // can show only one preview at this position, so include all visuals.
         let figures = &mut out[first_figure..];
@@ -264,6 +401,39 @@ impl Diagram {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recover_interleaved_labels_without_turning_prose_into_captions() {
+        let raw = vec![
+            "As shown in Figure 1, this is prose.\nEstimate\u{2}Figure 2. Measurements".into(),
+            "Table 3 (continued)\nAge and height".into(),
+            "Figure 4: Value Figure 5: Error".into(),
+            "TABLE IV\n(Continued)\n1 23 42".into(),
+            "FIG. 6\nFIG. 7\nPage 10".into(),
+        ];
+        let j = Journal::default();
+        let figs = index(&raw, &crate::model::parse(&raw, &j), &j);
+        for tag in ["Figure 2", "Table 3", "Figure 5", "Table IV", "Figure 6"] {
+            assert!(figs.iter().any(|d| d.label == tag && d.full_page), "{tag}");
+        }
+        assert!(!figs.iter().any(|d| d.label == "Figure 1"));
+    }
+    #[test]
+    fn match_run_in_captions_without_shortening_references() {
+        let raw = vec![
+            "Results are shown in Figure 1. This is prose.".into(),
+            "Calibration\u{2}Figure\u{a0}2. Test results".into(),
+            "Running header 371 Table 3. Activity groups".into(),
+            "Exercise intensity across groups Figure 4 and sessions\nExercise intensity across groups and sessions".into(),
+            "The first three sections Table 5: Procedure applied".into(),
+            "Fig u re IV — Effort across conditions".into(),
+        ];
+        let j = Journal::default();
+        let figs = index(&raw, &crate::model::parse(&raw, &j), &j);
+        assert_eq!(
+            figs.iter().map(|d| d.label.as_str()).collect::<Vec<_>>(),
+            ["Figure 2", "Table 3", "Figure 4", "Table 5", "Figure IV"]
+        );
+    }
     #[test]
     fn page_labels_and_table_direction() {
         let raw = vec![

@@ -647,7 +647,7 @@ impl Reader {
         ) && let Some(book) = &self.book
         {
             let p = book.current();
-            let snippet = if p.blank {
+            let snippet = if p.printed() {
                 "Original PDF".to_string()
             } else {
                 shorten(&p.text, 94)
@@ -892,7 +892,7 @@ impl Reader {
                             .child(text(label, 15., ink).when(stacked, |d| d.grow(1.).min_w(0.))),
                     )
             };
-            let mut reading = if p.blank {
+            let mut reading = if p.printed() {
                 group("Reading")
                     .child(entry("OCR this page", Ocr(false)))
                     .child(entry("OCR empty pages", Ocr(true)))
@@ -921,7 +921,7 @@ impl Reader {
             if let Some(previous) = b.ps[..i]
                 .iter()
                 .rev()
-                .find(|q| !q.blank && q.text != q.heading)
+                .find(|q| !q.printed() && q.text != q.heading)
             {
                 reading = reading.child(entry(
                     if self.visible {
@@ -946,7 +946,7 @@ impl Reader {
                     );
                 }
             }
-            if self.s.mode == 1 && !p.blank {
+            if self.s.mode == 1 && !p.printed() {
                 reading = reading.child(if b.diagram().is_some() {
                     entry("Explain figure   E", Tutor(crate::tutor::Command::Diagram))
                 } else {
@@ -956,7 +956,7 @@ impl Reader {
             if self.return_at.is_some() {
                 reading = reading.child(entry("Return to place", Return));
             }
-            if self.s.mode != 3 && !p.blank {
+            if self.s.mode != 3 && !p.printed() {
                 reading = reading.child(entry(
                     if j.pin.is_some() {
                         "Release pin"
@@ -1070,12 +1070,8 @@ impl Reader {
  body=body.child(row().child(self.btn(cx,"← Back",Next(-1),false)).child(self.btn(cx,if self.word+1==parts.len(){"Full sentence →"}else{"Next part →"},Next(1),true)).child(self.btn(cx,"Explain this part   E",Tutor(crate::tutor::Command::Open),false)).child(self.btn(cx,"Find a term",Show(Panel::Find),false)));
  }
  Panel::Read=>{
- if p.blank {
- return body.child(text("No text was found on this page. Open the original to read it or run OCR.",18.,ink).align(rune::Align::Center))
- .child(row().justify_center().child(self.btn(cx,"View original page   Enter",Show(Panel::Source),true)))
- }
- if needs_original(&p.text) {
- body=body.child(row().justify_center().child(self.btn(cx,"Check symbols on original page",Show(Panel::Source),false)));
+ if p.printed() {
+ return body.child(self.printed_view(cx,width));
  }
  if i==0 && self.s.mode!=3{
  if let Some(k)=b.ps.iter().take(150).position(|x|x.text.to_lowercase().starts_with("abstract")||x.text.to_lowercase().starts_with("introduction")){
@@ -1097,7 +1093,7 @@ impl Reader {
  body=body.child(row().child(text(format!("ROUND {}    {}",j.found.len()/self.s.goal+1,"◆ ".repeat(remainder)+&"◇ ".repeat(self.s.goal-remainder)),16.,accent)).child(self.btn(cx,"Find a clue",Show(Panel::Challenge),true)));
  }
  if self.s.prev||j.pin.is_some(){
- if let Some(prev)=j.pin.filter(|x|*x!=i).or_else(||if self.s.prev{i.checked_sub(1).filter(|&n|b.ps[n].text.trim()!=p.heading.trim())}else{None}){
+ if let Some(prev)=j.pin.filter(|x|*x!=i).or_else(||if self.s.prev{i.checked_sub(1).filter(|&n|b.ps[n].text.trim()!=p.heading.trim())}else{None}).filter(|&n|!b.ps[n].printed()){
  let previous_size=(self.s.size as f32*0.78).clamp(16.,22.);
  body=body.child(text(if j.pin==Some(prev){"PINNED"}else{"PREVIOUS"},12.,muted))
  .child(text(&b.ps[prev].text,previous_size,muted)

@@ -2,7 +2,6 @@ package app.folioquest.reader;
 
 import android.app.Dialog;
 import android.graphics.pdf.PdfRenderer;
-import android.graphics.pdf.content.PdfPageTextContent;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
@@ -94,7 +93,8 @@ final class ContentsDialog extends Dialog {
         public View getView(int i,View recycled,ViewGroup parent){
             if(byPassage){
                 boolean active=i==r.pos&&!r.source;
-                String title=(active?"Current · ":"")+"Passage "+(i+1)+"\n"+r.passages.get(i);
+                String title=(active?"Current · ":"")+"Passage "+(i+1)+"\n"+
+                    (Passages.needsOriginal(r.passages.get(i))?"Original page":r.passages.get(i));
                 TextView view=line(title,active,r.page,i);
                 view.setMaxLines(3);view.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 return view;
@@ -119,9 +119,7 @@ final class ContentsDialog extends Dialog {
             if(closed||r.isDestroyed())return;
             List<ContentsIndex.Section> found=Collections.emptyList();
             try(PdfRenderer pdf=r.renderer(file);PdfRenderer.Page pg=pdf.openPage(n)){
-                StringBuilder raw=new StringBuilder();
-                for(PdfPageTextContent chunk:pg.getTextContents())raw.append(chunk.getText()).append('\n');
-                found=ContentsIndex.sections(raw.toString(),n);
+                found=ContentsIndex.sections(PageQuality.extract(pg),n);
             }catch(IOException|RuntimeException ignored){ /* Page links work for scans too. */ }
             List<ContentsIndex.Section> entries=found;
             r.runOnUiThread(()->{

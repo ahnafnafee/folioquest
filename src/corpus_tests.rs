@@ -105,6 +105,32 @@ fn check(entry: &Value, out: &mut Value, dest: &Path) -> Result<bool> {
             .take_while(|p| p.page == n)
             .map(|p| json!({"text":p.text,"heading":p.heading,"blank":p.blank}))
             .collect::<Vec<_>>();
+        let mut printed = Vec::new();
+        for (offset, part) in ps[start..]
+            .iter()
+            .take_while(|p| p.page == n)
+            .enumerate()
+            .filter(|(_, p)| p.printed())
+        {
+            let (width, height) = if part.blank || diagrams.iter().any(|f| f.at == start + offset) {
+                raster(&data, "", n, &png)?
+            } else {
+                render_passage(&data, "", n, &png, &part.text)?
+            };
+            ensure!(width > 0 && height > 0, "Empty original preview");
+            if std::env::var("FOLIO_PRINT_CASES").is_ok_and(|ids| {
+                ids.split(',')
+                    .any(|v| v.parse::<u64>().ok() == entry["id"].as_u64())
+            }) {
+                let dir = Path::new("target/corpus/printed");
+                fs::create_dir_all(dir)?;
+                fs::copy(
+                    &png,
+                    dir.join(format!("{}-{}-{offset}.png", entry["id"], n + 1)),
+                )?;
+            }
+            printed.push([width, height]);
+        }
         let blank = text.trim().is_empty();
         if blank {
             warnings.push("no_text")
@@ -166,7 +192,7 @@ fn check(entry: &Value, out: &mut Value, dest: &Path) -> Result<bool> {
             }
             figures.push(json!({"label":fig.label,"caption":fig.caption,"at":fig.at,"w":x,"h":y,"fallback":fallback,"error":err}));
         }
-        pages.push(json!({"page":n+1,"w":w,"h":h,"ink":ink,"blank":blank,"chars":text.chars().count(),"raw":text,"start":start,"passages":passages,"diagrams":figures,"warnings":warnings}));
+        pages.push(json!({"page":n+1,"w":w,"h":h,"ink":ink,"blank":blank,"chars":text.chars().count(),"raw":text,"start":start,"passages":passages,"printed":printed,"diagrams":figures,"warnings":warnings}));
     }
     ensure!(errors == 0, "{errors} render or coverage errors");
     if let Some(expected) = entry["pages"].as_u64() {

@@ -589,7 +589,7 @@ impl Reader {
         }
         self.status.clear();
         // Never use the missing-text placeholder as a passage for a model or speech.
-        let a = if self.book.as_ref().is_some_and(|b| b.current().blank)
+        let a = if self.book.as_ref().is_some_and(|b| b.current().printed())
             && matches!(
                 &a,
                 Tutor(crate::tutor::Command::Open | crate::tutor::Command::Check)
@@ -787,7 +787,7 @@ impl Reader {
                     self.action(Continue, cx);
                     return;
                 } else if self.s.mode == 3
-                    && !b.current().blank
+                    && !b.current().printed()
                     && delta > 0
                     && self.panel == Panel::Read
                     && let Some((indices, total)) = recall_group(&b.ps, &b.journal, self.s.interval)

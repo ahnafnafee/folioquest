@@ -69,7 +69,7 @@ Run the offline pairing and passage checks in PowerShell from this folder.
 
 ```powershell
 $sdkJar = "$env:ANDROID_HOME/platforms/android-36/android.jar"
-& "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 -d build/check -cp $sdkJar src/Library.java src/Passages.java src/Figures.java src/Model.java tests/PairingTest.java tests/PassagesTest.java tests/FiguresTest.java tests/ModelTest.java
+& "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 -d build/check -cp $sdkJar src/Library.java src/Passages.java src/Figures.java src/Model.java src/PageQuality.java tests/PairingTest.java tests/PassagesTest.java tests/FiguresTest.java tests/ModelTest.java
 & "$env:JAVA_HOME/bin/java.exe" -cp "build/check;$sdkJar" app.folioquest.reader.PairingTest
 & "$env:JAVA_HOME/bin/java.exe" -cp "build/check;$sdkJar" app.folioquest.reader.PassagesTest
 & "$env:JAVA_HOME/bin/java.exe" -cp "build/check;$sdkJar" app.folioquest.reader.FiguresTest

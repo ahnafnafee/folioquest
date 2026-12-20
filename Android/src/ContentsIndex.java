@@ -32,7 +32,7 @@ final class ContentsIndex {
         Set<String> seen=new HashSet<>();
         for(String line:raw.split("\\R")){
             String name=heading(line);
-            if(name==null||!seen.add(name.toLowerCase(Locale.ROOT)))continue;
+            if(name==null||Passages.needsOriginal(name)||!seen.add(name.toLowerCase(Locale.ROOT)))continue;
             for(int i=start;i<parts.size();i++){
                 if(parts.get(i).contains(name)){
                     found.add(new Section(name,i));start=i;break;

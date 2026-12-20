@@ -1,7 +1,6 @@
 package app.folioquest.reader;
 
 import android.graphics.pdf.PdfRenderer;
-import android.graphics.pdf.content.PdfPageTextContent;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import java.io.*;
@@ -91,14 +90,13 @@ final class Model {
         if(n>MAX_TEXT)throw new IOException("Too much text. Choose a smaller context.");
     }
     private static List<String> read(PdfRenderer pdf,int n)throws IOException {
-        StringBuilder raw=new StringBuilder();
         try(PdfRenderer.Page p=pdf.openPage(n)){
-            for(PdfPageTextContent chunk:p.getTextContents()){
-                raw.append(chunk.getText()).append('\n');
-                checkSize(raw.length());
-            }
+            String raw=PageQuality.extract(p);
+            checkSize(raw.length());
+            List<String> parts=Passages.parsePage(raw,n+1);
+            parts.replaceAll(part->Passages.needsOriginal(part)?"[See original PDF for symbols]":part);
+            return parts;
         }
-        return Passages.parsePage(raw.toString(),n+1);
     }
     private static String paper(File file,int page,int pos,int scope)throws IOException {
         if(scope==0)return "";

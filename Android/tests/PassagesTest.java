@@ -22,6 +22,13 @@ public class PassagesTest {
         if(!Passages.needsOriginal("a � b")||!Passages.needsOriginal("x\ue064")||
            !Passages.needsOriginal("n \u0001 3")||Passages.needsOriginal("β ± σ\nΔv ≤ 3"))
             throw new AssertionError("Unmapped symbol check");
+        java.util.List<String> formulas=Arrays.asList("Opening","x � y","� result","Conclusion");
+        if(Passages.adjacent(formulas,0,1)!=1||Passages.adjacent(formulas,1,1)!=3||
+           Passages.adjacent(formulas,3,-1)!=2||Passages.adjacent(formulas,2,-1)!=0)
+            throw new AssertionError("One image per contiguous run");
+        if(Passages.adjacent(Arrays.asList("�","x�"),0,1)!=2||
+           Passages.adjacent(Arrays.asList("�","x�"),1,-1)!=-1)
+            throw new AssertionError("A run can end at a page boundary");
         System.out.println("Passage and symbol checks passed.");
     }
 }

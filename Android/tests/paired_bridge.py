@@ -51,7 +51,7 @@ def main():
     with tempfile.TemporaryDirectory() as classes:
         cp = os.pathsep.join([classes, str(json_jar), str(sdk)])
         tests = ["PairingTest", "ModelTest", "PcModelsTest"]
-        files = ["src/Library.java", "src/Passages.java", "src/Model.java"]
+        files = ["src/Library.java", "src/Passages.java", "src/Model.java", "src/PageQuality.java"]
         files.extend(f"tests/{name}.java" for name in tests)
         subprocess.run([jdk / "javac.exe", "-encoding", "UTF-8", "-cp", cp, "-d", classes, *files],
                        cwd=android, check=True)

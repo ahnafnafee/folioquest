@@ -252,8 +252,13 @@ pub fn outline_heading(s: &str) -> bool {
     (heading(s) || numbered_section(s)) && s.chars().filter(|c| c.is_alphabetic()).count() >= 2
 }
 
-// Preserve uncertain characters for search and copying. An original-page
-// shortcut lets readers check symbols with no reliable Unicode mapping.
+// Keep text for search and stable journal indices. Read ambiguous symbols
+// from the typeset PDF instead of assigning them guessed Unicode values.
+impl Passage {
+    pub fn printed(&self) -> bool {
+        self.blank || needs_original(&self.text)
+    }
+}
 pub fn needs_original(text: &str) -> bool {
     text.chars().any(|c| {
         matches!(c, '\u{fffd}' | '\u{ff00}' | '\u{e000}'..='\u{f8ff}')
