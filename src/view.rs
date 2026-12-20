@@ -1047,6 +1047,7 @@ impl Reader {
         };
         let heading_key = pages::header_key(&p.heading);
         let show_heading = !heading_key.is_empty()
+            && !needs_original(&p.heading)
             && p.heading != p.text
             && heading_key != pages::header_key(&b.title)
             && !pages::running_titles(&b.ps).contains(&heading_key);
@@ -1072,6 +1073,9 @@ impl Reader {
  if p.blank {
  return body.child(text("No text was found on this page. Open the original to read it or run OCR.",18.,ink).align(rune::Align::Center))
  .child(row().justify_center().child(self.btn(cx,"View original page   Enter",Show(Panel::Source),true)))
+ }
+ if needs_original(&p.text) {
+ body=body.child(row().justify_center().child(self.btn(cx,"Check symbols on original page",Show(Panel::Source),false)));
  }
  if i==0 && self.s.mode!=3{
  if let Some(k)=b.ps.iter().take(150).position(|x|x.text.to_lowercase().starts_with("abstract")||x.text.to_lowercase().starts_with("introduction")){

@@ -19,6 +19,9 @@ public class PassagesTest {
         check("Mean 146.13±17.64, [5±2], ±3.","Mean 146.13±17.64, [5±2], ±3.");
         check("Ðorđe, 1ª and 2º.","Ðorđe, 1ª and 2º.");
         check("ªStudy title,º in Proc.","“Study title,” in Proc.");
-        System.out.println("12 passage checks passed.");
+        if(!Passages.needsOriginal("a � b")||!Passages.needsOriginal("x\ue064")||
+           !Passages.needsOriginal("n \u0001 3")||Passages.needsOriginal("β ± σ\nΔv ≤ 3"))
+            throw new AssertionError("Unmapped symbol check");
+        System.out.println("Passage and symbol checks passed.");
     }
 }

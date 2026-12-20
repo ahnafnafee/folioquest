@@ -594,27 +594,7 @@ public final class Reader extends Activity {
         source=prefs.getBoolean(key+"source",false);originPage=-1;
         load(prefs.getInt(key+"page",0),prefs.getInt(key+"pos",-1),prefs.getInt(key+"part",-1),resumeRecall);
     }
-    // PDF text can alternate left and right column lines. A clear, persistent
-    // center gutter between two blocks is a cue to preserve the original page.
-    boolean hasColumns(PdfRenderer.Page pg){
-        int w=500,h=Math.max(1,Math.min(900,Math.round(500f*pg.getHeight()/pg.getWidth())));
-        Bitmap sample=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
-        try{
-            sample.eraseColor(Color.WHITE);
-            pg.render(sample,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-            int[] row=new int[w];int paired=0,cross=0;
-            for(int y=h/10;y<h*9/10;y++){
-                sample.getPixels(row,0,w,0,y,w,1);
-                int left=0,right=0,middle=0;
-                for(int x=30;x<470;x++){
-                    if(Color.green(row[x])>=195)continue;
-                    if(x<244)left++;else if(x>=256)right++;else middle++;
-                }
-                if(left>=8 && right>=8){paired++;if(middle>0)cross++;}
-            }
-            return paired>32 && cross*12<paired;
-        }finally{sample.recycle();}
-    }
+    private boolean checkOriginal;
     void load(int n,int at){
         load(n,source&&originPage==n?originPos:at,-1,false);
     }
@@ -630,13 +610,15 @@ public final class Reader extends Activity {
                 try{for(PdfPageTextContent chunk:pg.getTextContents())raw.append(chunk.getText()).append('\n');}
                 catch(RuntimeException ignored){}
                 List<String> items=Passages.parsePage(raw.toString(),n+1);
-                if(raw.length()>250 && hasColumns(pg))items.clear();
+                PageQuality quality=items.isEmpty()?PageQuality.ORIGINAL:PageQuality.inspect(pg,raw);
+                if(quality==PageQuality.ORIGINAL)items.clear();
                 int index=at;
                 if(at==-1&&n==0)for(int j=0;j+1<items.size();j++){
                     if(items.get(j).equals("Abstract")){index=j+1;break;}
                 }
                 int chosen=Math.max(0,Math.min(index,items.size()-1));
                 return ()->{
+                    checkOriginal=quality==PageQuality.CHECK_ORIGINAL;
                     page=n;pos=chosen;count=total;passages=items;part=-1;
                     savedScrollY=0;
                     if(onLoaded!=null)onLoaded.run();
@@ -789,6 +771,11 @@ public final class Reader extends Activity {
             progress+=" · "+(part>=0?"Part "+(part+1)+" of "+pieces().length:"Passage "+(pos+1)+" of "+passages.size());
             String ref=Figures.link(passages.get(pos));
             String body=part>=0?pieces()[part]:passages.get(pos);
+            // Offer the page at the end of possibly truncated text, without
+            // repeating a warning on every passage of an illustrated page.
+            if(ref==null&&(checkOriginal&&pos==passages.size()-1||Passages.needsOriginal(body))){
+                ref=RunePanel.ORIGINAL;
+            }
             if(readingPanel==null){
                 readingPanel=new RunePanel(this,RunePanel.READING,progress,body,ref==null?"":ref,false,null);
                 area().addView(readingPanel,FILL,WRAP);

@@ -14,6 +14,7 @@ pub struct Passage {
 #[serde(default)]
 pub struct Journal {
     pub layout: u8,
+    pub rotation_corrected: bool,
     pub source_zoom: Option<i32>,
     pub return_at: Option<(usize, usize)>,
     pub start: usize,
@@ -251,6 +252,15 @@ pub fn outline_heading(s: &str) -> bool {
     (heading(s) || numbered_section(s)) && s.chars().filter(|c| c.is_alphabetic()).count() >= 2
 }
 
+// Preserve uncertain characters for search and copying. An original-page
+// shortcut lets readers check symbols with no reliable Unicode mapping.
+pub fn needs_original(text: &str) -> bool {
+    text.chars().any(|c| {
+        matches!(c, '\u{fffd}' | '\u{ff00}' | '\u{e000}'..='\u{f8ff}')
+            || c.is_control() && !c.is_whitespace()
+    })
+}
+
 // Some PDF fonts map punctuation to unrelated Latin-1 characters. Repair
 // after segmentation so notes and saved passage indices remain stable.
 fn repair_punctuation(text: &mut String) {
@@ -411,6 +421,7 @@ pub fn remap(j: &mut Journal, old: &[Passage], new: &[Passage]) {
         let next = new.partition_point(|x| x.page < p);
         (next + i.saturating_sub(start)).min(new.partition_point(|x| x.page <= p) - 1)
     };
+    j.return_at = j.return_at.map(|(at, start)| (map(at), map(start)));
     j.at = map(j.at);
     j.start = map(j.start);
     j.pin = j.pin.map(map);
@@ -526,6 +537,14 @@ mod tests {
         assert!(!outline_heading("Figure 2. System Architecture"));
     }
     #[test]
+    fn source_shortcut_marks_damaged_text_only() {
+        assert!(needs_original("a � b"));
+        assert!(needs_original("x\u{e064}"));
+        assert!(needs_original("n \u{1} 3"));
+        assert!(!needs_original("β ± σ\nΔv ≤ 3"));
+    }
+
+    #[test]
     fn pdf_punctuation_preserves_statistics_and_real_letters() {
         let input = "Most researchÐincluding studies [12±14]Ðfocuses on adaptation. Mean 146.13±17.64, [5±2], ±3. Ðorđe, 1ª and 2º. ªStudy title,º in Proc.";
         let ps = parse(&[input.into()], &Journal::default());
@@ -596,9 +615,11 @@ mod tests {
         let raw = vec!["".into(), "Final page.".into()];
         let a = parse(&raw, &j);
         j.at = 1;
+        j.return_at = Some((1, 0));
         j.ocr.insert(0, "Word. Word.".into());
         let b = parse(&raw, &j);
         remap(&mut j, &a, &b);
+        assert_eq!(j.return_at, Some((2, 0)));
         assert_eq!(j.at, 2)
     }
 }

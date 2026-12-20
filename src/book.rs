@@ -30,10 +30,31 @@ impl Book {
         if !save_path.exists() {
             journal.layout = 1;
         }
-        let raw = pdf::extract_with_layout(&data, &password, journal.layout >= 1)?;
+        let mut old_pages = Vec::new();
+        let migrate = save_path.exists() && !journal.rotation_corrected;
+        let mut raw = pdf::extract_for_book(
+            &data,
+            &password,
+            journal.layout >= 1,
+            migrate.then_some(&mut old_pages),
+        )?;
+        journal.rotation_corrected = true;
         journal.path = path.clone();
         let ps = parse(&raw, &journal);
         ensure!(!ps.is_empty(), "Empty PDF");
+        if !old_pages.is_empty() {
+            // Reconstruct the previous indices once, without reopening the file.
+            for (page, prior) in &mut old_pages {
+                std::mem::swap(&mut raw[*page], prior);
+            }
+            let old = parse(&raw, &journal);
+            for (page, fixed) in old_pages {
+                raw[page] = fixed;
+            }
+            if !old.is_empty() {
+                remap(&mut journal, &old, &ps);
+            }
+        }
         journal.at = journal.at.min(ps.len() - 1);
         journal.pin = journal.pin.filter(|&n| n < ps.len());
         let title = path

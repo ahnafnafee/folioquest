@@ -41,6 +41,14 @@ final class Passages {
         result.replaceAll(Passages::repairPunctuation);
         return result;
     }
+    static boolean needsOriginal(String text){
+        for(int i=0;i<text.length();i++){
+            char c=text.charAt(i);
+            if(c=='\ufffd'||c=='\uff00'||Character.getType(c)==Character.PRIVATE_USE||
+                    Character.isISOControl(c)&&!Character.isWhitespace(c))return true;
+        }
+        return false;
+    }
     private static final Pattern BAD_DASH=Pattern.compile("(?<=[a-zA-Z\\]])Ð(?=[a-zA-Z])");
     private static final Pattern BAD_RANGE=Pattern.compile("\\[([0-9]+)±([0-9]+)\\]");
     private static final Pattern BAD_QUOTE=Pattern.compile("(?<!\\S)ª([a-zA-Z].*?)º(?=$|[\\s.,;:)])");

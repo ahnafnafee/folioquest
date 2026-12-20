@@ -16,3 +16,4 @@ __pycache__/
 *.pdf
 !/tests/layout.pdf
 !/tests/locked.pdf
+!/tests/rotated.pdf

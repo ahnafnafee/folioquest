@@ -143,7 +143,17 @@ fn paired_columns(raw: &str, left: &str, right: &str) -> bool {
     }
     pairs >= 5 && l.next().is_none() && r.next().is_none()
 }
+#[cfg(test)]
 pub fn extract_with_layout(data: &[u8], pass: &str, columns: bool) -> Result<Vec<String>> {
+    extract_for_book(data, pass, columns, None)
+}
+
+pub fn extract_for_book(
+    data: &[u8],
+    pass: &str,
+    columns: bool,
+    mut previous: Option<&mut Vec<(usize, String)>>,
+) -> Result<Vec<String>> {
     with_doc(data, pass, |a, d, count| {
         (0..count)
             .map(|n| {
@@ -154,9 +164,9 @@ pub fn extract_with_layout(data: &[u8], pass: &str, columns: bool) -> Result<Vec
                         return Ok(String::new());
                     }
                     let text = Owned(raw, a.FPDFText_ClosePage);
-                    let region = |left: f64, right: f64| -> Result<String> {
+                    let region = |left: f64, right: f64, height: f64| -> Result<String> {
                         let get = |buf, size| {
-                            (a.FPDFText_GetBoundedText)(text.0, left, h, right, 0., buf, size)
+                            (a.FPDFText_GetBoundedText)(text.0, left, height, right, 0., buf, size)
                         };
                         let size = get(ptr::null_mut(), 0);
                         if size <= 0 {
@@ -168,16 +178,37 @@ pub fn extract_with_layout(data: &[u8], pass: &str, columns: bool) -> Result<Vec
                         ensure!(len >= 0 && len <= size + 1, "Invalid page text");
                         Ok(String::from_utf16_lossy(&out[..len as usize]).replace('\0', ""))
                     };
-                    let full = region(0., w)?;
-                    if columns
-                        && full.len() >= 360
-                        && full.lines().take(5).count() == 5
-                        && region(w * 0.49, w * 0.51)?.trim().is_empty()
-                    {
-                        let left = region(0., w * 0.5)?;
-                        let right = region(w * 0.5, w)?;
-                        if paired_columns(&full, &left, &right) {
-                            return Ok(format!("{}\n\n{}", left.trim_end(), right.trim_start()));
+                    // PDFium reports display dimensions, but bounded text uses the
+                    // unrotated page coordinate system. The display gutter is also
+                    // not a vertical split in that coordinate system.
+                    let rotated = matches!((a.FPDFPage_GetRotation)(p.0), 1 | 3);
+                    let extract_previous = || -> Result<String> {
+                        let full = region(0., w, h)?;
+                        if columns
+                            && full.len() >= 360
+                            && full.lines().take(5).count() == 5
+                            && region(w * 0.49, w * 0.51, h)?.trim().is_empty()
+                        {
+                            let left = region(0., w * 0.5, h)?;
+                            let right = region(w * 0.5, w, h)?;
+                            if paired_columns(&full, &left, &right) {
+                                return Ok(format!(
+                                    "{}\n\n{}",
+                                    left.trim_end(),
+                                    right.trim_start()
+                                ));
+                            }
+                        }
+                        Ok(full)
+                    };
+                    if !rotated {
+                        return extract_previous();
+                    }
+                    let full = region(0., h, w)?;
+                    if let Some(old) = previous.as_deref_mut() {
+                        let prior = extract_previous()?;
+                        if prior != full {
+                            old.push((n, prior));
                         }
                     }
                     Ok(full)
@@ -430,6 +461,21 @@ mod tests {
         if std::env::var_os("FOLIO_TEST_DLL").is_none() {
             return Ok(());
         }
+        let mut previous = Vec::new();
+        let rotated = extract_for_book(
+            include_bytes!("../tests/rotated.pdf"),
+            "",
+            true,
+            Some(&mut previous),
+        )?;
+        assert_eq!(previous.len(), 2);
+        assert!(
+            previous
+                .iter()
+                .all(|(_, text)| !text.contains("Right edge text."))
+        );
+        assert_eq!(rotated.len(), 2);
+        assert!(rotated.iter().all(|text| text.contains("Right edge text.")));
         let data = include_bytes!("../tests/layout.pdf");
         let raw = extract(data, "")?;
         assert_eq!(raw.len(), 3);
@@ -448,3 +494,7 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "corpus_tests.rs"]
+mod corpus_tests;

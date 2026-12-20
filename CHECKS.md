@@ -91,3 +91,23 @@ The signed development APK was installed on a Pixel 10 Pro emulator. Tests inclu
 [Microsoft Immersive Reader](https://support.microsoft.com/en-us/education/onenote/use-line-focus-in-immersive-reader-for-office-for-the-web-and-onenote) lets readers narrow visible text. FolioQuest uses an adjustable reading column and a single passage with optional context. [Readwise Ghostreader](https://docs.readwise.io/reader/guides/ghostreader/custom-prompts) distinguishes prompt scopes, which informed the explicit passage and document choices here. [ScholarPhi](https://people.ischool.berkeley.edu/~hearst/papers/scholarphi_chi2021.pdf) provides definitions in context. FolioQuest offers term explanations and search with a return point.
 
 The optional recall prompts draw on [Karpicke and Roediger's retrieval experiment](https://pubmed.ncbi.nlm.nih.gov/18276894/). That study tested vocabulary learning. Recall is on demand by default. Scheduled pauses are optional, with no claim of a validated interval or clinical benefit.
+
+## Local PDF regression
+
+Use a private folder outside the checkout for input. The manifest contains local paths. Windows diagnostic JSON contains extracted text. Keep those files, the comparison PNGs and the reports in ignored build directories. A fresh run replaces prior reports. Run the commands from the repository root on Windows with the packaged PDFium DLL, Python 3.11+ with PyMuPDF, NumPy and Pillow, and an Android test emulator. The Android harness uses a separate test package, verifies SHA-256 for each private copy, and removes the test package when finished.
+
+```powershell
+python tools/corpus_manifest.py "E:\Example\Papers"
+python tools/corpus_reference.py
+$env:FOLIO_TEST_DLL = (Resolve-Path dist/FolioQuest/pdfium.dll).Path
+cargo test --locked --release --target x86_64-pc-windows-msvc corpus_pdfium -- --ignored
+$env:FOLIO_CORPUS_DEVICE = "emulator-5554"
+python Android/tests/corpus_android.py target/corpus/manifest.json
+python tools/corpus_report.py
+cargo test --locked --release --target x86_64-pc-windows-msvc corpus_original_pages -- --ignored
+python tools/corpus_compare.py
+```
+
+The manifest includes subfolders and gives each file a numeric ID. Both Windows tests accept zero-based `FOLIO_SHARD` and a common `FOLIO_SHARDS` count for disjoint processes. Run all shards before reporting. Use `FOLIO_CROP_CASES` with comma-separated IDs to keep selected crops for inspection. The Android harness accepts `--adb-harness` if the device driver cannot start and `--resume` for interrupted runs of the same code.
+
+The report compares page counts, rendered ink, extracted character counts, figure targets and caption candidates. A zero character count may indicate a scan. A text count below 65% of the reference flags possible truncation. A caption-like line may be an inline citation. Read `target/corpus/review.csv` alongside the original PDF before classifying a warning. The second Windows test renders one deterministic page per file plus flagged outliers at reader resolution. The final comparison checks a 24 by 24 grid of regional darkness values, flagging a mean difference over 8 on a 0–255 scale or three missing dark tiles. Passing these checks cannot establish exact glyphs, reading order, caption semantics or crop boundaries.

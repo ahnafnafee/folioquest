@@ -14,6 +14,7 @@ import android.widget.*;
 final class RunePanel extends ViewGroup {
     static { System.loadLibrary("folioquest_android"); }
     static final int HOME=0,READING=1,NAV=2,TOOLS=3,SOURCE=4,SETTINGS=5,PAIR=6,RECALL=7;
+    static final String ORIGINAL="original page";
     private final Reader reader;
     private final Dialog dialog;
     private final int scene;
@@ -186,7 +187,9 @@ final class RunePanel extends ViewGroup {
                 if(key.equals("body")){passage=view;r.enableSelection(view);}
                 if(r.readingFont!=null)view.setTypeface(r.readingFont);
                 view.setLineHeight(Math.round(view.getTextSize()*1.6f));return view;
-            case "guide":return guide=action(value,R.drawable.ic_page,false,()->r.guide(c));
+            case "guide":return guide=action(value,R.drawable.ic_page,false,()->{
+                if(ORIGINAL.equals(c))r.toggleOriginal();else r.guide(c);
+            });
             case "source-label":view=r.metadata(value,p.muted);r.bindContents(view);return view;
             case "source":return r.originalPage(r.page);
             case "back":return navigation(value,-1);
