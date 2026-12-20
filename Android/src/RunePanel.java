@@ -43,6 +43,12 @@ final class RunePanel extends ViewGroup {
         return child.getMeasuredHeight();
     }
     private void place(int[] rectangles){bounds=rectangles;}
+    boolean hasTextSelection(){return passage!=null&&passage.hasSelection();}
+    boolean touchesGuide(MotionEvent event){
+        if(guide==null)return false;
+        android.graphics.Rect hit=new android.graphics.Rect();
+        return guide.getGlobalVisibleRect(hit)&&hit.contains((int)event.getRawX(),(int)event.getRawY());
+    }
     @Override protected void onMeasure(int w,int h){
         int width=Math.max(1,MeasureSpec.getSize(w));
         compose(width);
@@ -65,10 +71,6 @@ final class RunePanel extends ViewGroup {
         },true);
         if(scene==HOME)button.setIncludeFontPadding(false);
         return button;
-    }
-    private Button shortcut(String label,int icon,Runnable run){
-        if(flag)return action(label,icon,false,run);
-        return reader.button(label,icon,false,()->{dialog.dismiss();run.run();});
     }
     private Button navigation(String label,int direction){
         Reader r=reader;
@@ -157,8 +159,8 @@ final class RunePanel extends ViewGroup {
                 view=r.text(value,16,p.muted,false);
                 if(scene==TOOLS){view.setMaxLines(2);view.setEllipsize(TextUtils.TruncateAt.END);}
                 return view;
-            case "home":return shortcut(value,R.drawable.ic_house,r::home);
-            case "pick":return shortcut(value,R.drawable.ic_folder,r::pickPdf);
+            case "home":return action(value,R.drawable.ic_house,false,r::home);
+            case "pick":return action(value,R.drawable.ic_folder,false,r::pickPdf);
             case "explain":return action(value,0,false,()->new Ask(r).show());
             case "whole":case "parts":
                 return action(value,key.equals("whole")?R.drawable.ic_passage:R.drawable.ic_parts,false,()->{

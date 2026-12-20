@@ -24,7 +24,11 @@ Run `python -B -m unittest -v` from the bridge folder. Tests use temporary files
 
 ## Optional OpenTunnel pairing
 
-Choose **Library → OpenTunnel** in FolioQuest or double-click **Start OpenTunnel.cmd** for a session without Tailscale. Review the selected directory and confirm before sharing. The bridge creates a public HTTPS route with a random name, bound to a new loopback-only port on the PC. Click **Show QR and code** and pair the phone. Anyone with the pairing code can list and download these PDFs while the window remains open. Do not put the code in a browser or share it publicly.
+Choose **Library → Pair phone** in FolioQuest. Check the folder and choose **Start sharing**. Use **PC library → Scan QR** on Android or paste the full link from **Copy pairing link**. Closing the panel hides the QR and leaves sharing active. Reopen **Sharing** to show the QR again or stop the session. Quitting FolioQuest stops the background bridge. This mode needs Python 3.12 or newer and Node.js 24 on PATH. FolioQuest draws the QR itself.
+
+To use Windows providers, turn on **Allow PC models** before **Start sharing**. Pair with the new QR code. In an Android passage, choose **More → Explain → Options → Model → Use PC models**. Pick **Use PC selection** or choose a provider and model. Tap **Ask** to send the question and selected context through the PC. API keys stay on Windows. Anyone with the pairing link can spend provider credit while this option is on. The in-app session shares configured provider names and saved model IDs. Restart sharing and pair again to refresh them. Standalone launchers share PDFs only.
+
+For a separate session that stays up after FolioQuest exits, use **Start OpenTunnel.cmd** and choose **Show QR and code** in its window. Both modes create a public HTTPS route with a random name, bound to a new loopback-only port. Anyone with the pairing link can browse and download the selected PDFs while sharing is active. Treat the link like a password.
 
 Close the window to disconnect its route and stop serving. Each launch requires a new pairing code. The local SDK profile named folioquest can retain its tunnel identity between launches. Only the route and access token are session-specific. **Stop Library.cmd** stops both modes, including any other active FolioQuest bridge window for this Windows user.
 

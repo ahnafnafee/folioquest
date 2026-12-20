@@ -7,6 +7,12 @@ import threading
 import unittest
 from unittest.mock import patch
 import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import time
+from queue import Queue
 
 import library as lib
 
@@ -40,6 +46,9 @@ class BridgeTest(unittest.TestCase):
     def test_access(self):
         self.assertEqual(self.fetch(good=False)[0], 401)
         self.assertEqual(self.fetch(method="POST")[0], 501)
+        for path, method in [("/v1/providers", "GET"), ("/v1/explain", "POST")]:
+            self.assertEqual(self.fetch(path, False, method)[0], 401)
+            self.assertEqual(self.fetch(path, True, method)[0], 403)
         for suffix in ("/../file.pdf", "/%2e%2e%2fsecret", "/file.pdf", "?path=secret"):
             self.assertEqual(self.fetch("/v1/papers" + suffix)[0], 404)
         secret = self.s.secret
@@ -143,6 +152,241 @@ class BridgeTest(unittest.TestCase):
         except ImportError:
             self.skipTest("Optional QR dependencies absent")
         self.assertGreater(image.width, 100)
+
+
+class EmbeddedTest(unittest.TestCase):
+    """A copied worker can only load this test's synthetic Node sidecar."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.pdf = self.root / "Papers Ω"
+        self.pdf.mkdir()
+        (self.pdf / "sample.pdf").write_bytes(b"%PDF-1.7 test")
+        self.script = self.root / "library.py"
+        shutil.copyfile(lib.__file__, self.script)
+        self.env = dict(os.environ, LOCALAPPDATA=str(self.root))
+        (self.root / "opentunnel.mjs").write_text("""
+import fs from "node:fs"
+const mode = process.env.FQ_FIXTURE
+fs.writeFileSync("port", process.argv[2])
+if (mode !== "wait") {
+  console.log(mode === "invalid" ? "untrusted provider error" :
+    "https://fq-123456789abcdef012345678.test.opentunnel.xyz")
+}
+process.stdin.on("end", () => fs.writeFileSync("closed","yes"))
+process.stdin.resume()
+if (mode === "disconnect") setTimeout(() => process.exit(1), 600)
+""")
+
+    def start(self, mode="normal", folder=None, catalog=None):
+        if mode != "bad-folder" and not shutil.which("node.exe"):
+            self.skipTest("Node.js is required for simulated OpenTunnel sessions")
+        self.env["FQ_FIXTURE"] = mode
+        worker = subprocess.Popen(
+            [sys.executable, "-u", str(self.script), "--embedded"],
+            cwd=self.root, env=self.env, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(self.cleanup_worker, worker)
+        value = str(folder or self.pdf)
+        if catalog is not None:
+            value = {"folder": value, "providers": catalog}
+        worker.stdin.write((json.dumps(value, ensure_ascii=False)+"\n").encode())
+        worker.stdin.flush()
+        return worker
+
+    def cleanup_worker(self, worker):
+        worker.stdin.close()
+        try:
+            worker.wait(timeout=6)
+        except subprocess.TimeoutExpired:
+            worker.kill()
+            worker.wait()
+        worker.stdout.close()
+        worker.stderr.close()
+
+    def wait_port(self):
+        for _ in range(200):
+            path = self.root / "port"
+            if path.exists() and path.stat().st_size:
+                return int(path.read_text())
+            time.sleep(0.025)
+        self.fail("Synthetic route did not start")
+
+    def finish(self, worker, ready=False):
+        self.assertEqual(worker.wait(timeout=7), 0)
+        lines = worker.stdout.readlines()
+        self.assertFalse(worker.stderr.read())
+        self.assertEqual(len(lines), 0 if ready else 1)
+        if not ready:
+            data = json.loads(lines[0])
+            self.assertEqual(set(data), {"error"})
+            self.assertFalse("untrusted" in data["error"] or str(self.root) in data["error"])
+            return data["error"]
+
+    def test_ready_authenticated_read_and_stop(self):
+        worker = self.start()
+        port = self.wait_port()
+        response = json.loads(worker.stdout.readline())
+        self.assertEqual(set(response), {"link"})
+        base, code = response["link"].split("#")
+        self.assertTrue(lib.route_url(base) == base and len(code) == 43)
+        def fetch(path, headers):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+            try:
+                c.request("GET", path, headers=headers)
+                r = c.getresponse()
+                return r.status, r.read()
+            finally:
+                c.close()
+        self.assertEqual(fetch("/v1/papers", {})[0], 401)
+        headers = {"Authorization": "Bearer " + code}
+        status, body = fetch("/v1/papers", headers)
+        self.assertEqual(status, 200)
+        ident = json.loads(body)["papers"][0]["id"]
+        self.assertEqual(fetch("/v1/papers/" + ident, headers), (200, b"%PDF-1.7 test"))
+        worker.stdin.write(b"stop\n")
+        worker.stdin.flush()
+        self.finish(worker, ready=True)
+        self.assertTrue((self.root / "closed").exists())
+        self.assertFalse((self.root / "FolioQuest" / "library-token.dpapi").exists())
+
+    def test_bad_folder(self):
+        self.finish(self.start("bad-folder", "relative"))
+        self.assertFalse((self.root / "port").exists())
+
+    def test_bad_url(self):
+        self.finish(self.start("invalid"))
+
+    def test_ready_parent_eof(self):
+        worker = self.start()
+        self.assertIn("link", json.loads(worker.stdout.readline()))
+        worker.stdin.close()
+        self.finish(worker, ready=True)
+
+    def test_disconnected(self):
+        worker = self.start("disconnect")
+        self.assertIn("link", json.loads(worker.stdout.readline()))
+        self.finish(worker, ready=True)
+
+    def test_connecting_parent_eof(self):
+        worker = self.start("wait")
+        self.wait_port()
+        worker.stdin.close()
+        self.finish(worker)
+
+    def test_connecting_stop(self):
+        worker = self.start("wait")
+        self.wait_port()
+        worker.stdin.write(b"stop\r\n")
+        worker.stdin.flush()
+        self.finish(worker)
+
+    def test_stop_launcher(self):
+        worker = self.start()
+        self.assertIn("link", json.loads(worker.stdout.readline()))
+        subprocess.run([sys.executable, str(self.script), "--stop"], env=self.env, check=True)
+        self.finish(worker, ready=True)
+
+    def test_timeout(self):
+        self.script.write_text(self.script.read_text(encoding="utf-8").replace(
+            "CONNECT_TIMEOUT = 120", "CONNECT_TIMEOUT = 0.5"), encoding="utf-8")
+        self.assertIn("timed out", self.finish(self.start("wait")))
+
+    def share(self, enabled=True):
+        self.catalog = {"providers": [{"id": "p0", "name": "Sample", "models": ["demo"]}],
+                        "selected": {"id": "p0", "model": "demo"}}
+        self.query = {"provider": "p0", "model": "demo", "task": 2, "prompt": "sample Ω"}
+        self.worker = self.start(catalog=self.catalog if enabled else None)
+        self.port = self.wait_port()
+        self.headers = {"Authorization": "Bearer " + json.loads(
+            self.worker.stdout.readline())["link"].split("#")[1]}
+
+    def call(self, path="/v1/explain", query=None, auth=True):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            body = None if query is None else json.dumps(query).encode()
+            c.request("GET" if body is None else "POST", path, body,
+                      self.headers if auth else {})
+            reply = c.getresponse()
+            data = reply.read()
+            return reply.status, json.loads(data) if data else None
+        finally:
+            c.close()
+
+    def pending(self):
+        output, messages = Queue(), Queue()
+        def submit():
+            try:
+                output.put(self.call(query=self.query))
+            except (OSError, http.client.HTTPException):
+                output.put(None)
+        threading.Thread(target=submit, daemon=True).start()
+        threading.Thread(target=lambda: messages.put(self.worker.stdout.readline()), daemon=True).start()
+        message = json.loads(messages.get(timeout=5))
+        self.assertEqual(message["request"], self.query)
+        self.assertIs(type(message["id"]), int)
+        return message["id"], output
+
+    def respond(self, ident, status, body):
+        response = {"id": ident, "status": status, "body": body}
+        self.worker.stdin.write((json.dumps(response)+"\n").encode())
+        self.worker.stdin.flush()
+
+    def stop(self):
+        self.worker.stdin.write(b"stop\n")
+        self.worker.stdin.flush()
+        self.finish(self.worker, ready=True)
+
+    def test_inference_disabled(self):
+        self.share(False)
+        self.assertEqual(self.call("/v1/providers")[0], 403)
+        self.assertEqual(self.call(query=self.query)[0], 403)
+        self.stop()
+
+    def test_inference_validation_and_auth(self):
+        self.share()
+        self.assertEqual(self.call("/v1/providers", auth=False)[0], 401)
+        self.assertEqual(self.call(query=self.query, auth=False)[0], 401)
+        self.assertEqual(self.call("/v1/providers"), (200, self.catalog))
+        for changes, code in [({"provider": "p1"}, 403), ({"model": "bad"}, 403),
+                              ({"task": True}, 400), ({"task": 6}, 400),
+                              ({"prompt": "a" * 420001}, 400), ({"url": "unused"}, 400)]:
+            self.assertEqual(self.call(query=self.query | changes)[0], code)
+        self.stop()
+
+    def test_inference_multiplex(self):
+        self.share()
+        self.query["prompt"] *= 10000
+        ident, result = self.pending()
+        self.assertEqual(self.call(query=self.query)[0], 429)
+        self.assertEqual(self.call("/v1/papers")[1]["papers"][0]["title"], "sample")
+        self.respond(ident, 200, {"answer": "one Ω"})
+        self.assertEqual(result.get(timeout=3), (200, {"answer": "one Ω"}))
+        ident, result = self.pending()
+        self.respond(ident, 503, {"error": "unavailable"})
+        self.assertEqual(result.get(timeout=3), (503, {"error": "unavailable"}))
+        ident, result = self.pending()
+        self.respond(ident, 200, {"answer": "a" * 128001})
+        self.assertEqual(result.get(timeout=3)[0], 502)
+        self.stop()
+
+    def test_stale_inference_reply(self):
+        self.script.write_text(self.script.read_text(encoding="utf-8").replace(
+            "INFERENCE_TIMEOUT = 160", "INFERENCE_TIMEOUT = 0.5"), encoding="utf-8")
+        self.share()
+        old, first = self.pending()
+        self.assertEqual(first.get(timeout=3)[0], 504)
+        current, second = self.pending()
+        self.respond(old, 200, {"answer": "late"})
+        self.respond(current, 200, {"answer": "current"})
+        self.assertEqual(second.get(timeout=3), (200, {"answer": "current"}))
+        self.stop()
+
+    def test_inference_interrupted(self):
+        self.share()
+        self.pending()
+        self.stop()
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ mod icons;
 mod library;
 mod model;
 mod pdf;
+mod phone;
 mod providers;
 mod selection;
 mod system;
@@ -53,7 +54,7 @@ enum Action {
     Browse(usize),
     SortLibrary(library::Sort),
     Folder,
-    OpenTunnel,
+    Phone(phone::Control),
     Library,
     Restart,
     Continue,
@@ -91,6 +92,7 @@ enum Work {
     Export,
 }
 struct Reader {
+    phone: phone::Phone,
     pub passage_selection: selection::PassageSelection,
     pub diagram_cache: view::DiagramCache,
     tutor: explain::Session,
@@ -178,6 +180,7 @@ impl Reader {
         s.wpm = s.wpm.clamp(50, 500);
         s.width = s.width.clamp(460, 1050);
         Self {
+            phone: Default::default(),
             passage_selection: Default::default(),
             diagram_cache: Default::default(),
             tutor: Default::default(),
@@ -271,6 +274,7 @@ impl Reader {
                 changed = true;
             }
         }
+        changed |= self.phone.poll(cx);
         changed |= self.poll_work(cx);
         changed |= self.poll_clock(cx);
         changed |= self.poll_tutor(cx);
@@ -656,12 +660,8 @@ impl Reader {
                     self.library(dir, cx)
                 }
             }
-            OpenTunnel => {
-                if self.persist()
-                    && let Err(e) = system::open_tunnel()
-                {
-                    self.status = format!("Could not open phone pairing. {e}");
-                }
+            Phone(control) => {
+                self.phone_control(control, cx);
                 return;
             }
             Folder => {
@@ -979,6 +979,12 @@ impl Reader {
             Key::Text(t) => t.to_ascii_lowercase(),
             other => format!("{other:?}").to_ascii_lowercase(),
         };
+        if self.phone.open {
+            if e.key == Key::Escape {
+                self.phone_control(phone::Control::Close, cx);
+            }
+            return true;
+        }
         if self.lightbox_key(&key, cx) || self.busy {
             return true;
         }

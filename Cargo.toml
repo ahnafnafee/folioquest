@@ -6,6 +6,7 @@ publish = false
 license-file = "LICENSE"
 
 [dependencies]
+qrcode = { version = "0.14", default-features = false }
 serde_yaml_ng = "0.10"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio = { version = "1", features = ["rt", "time", "macros"] }

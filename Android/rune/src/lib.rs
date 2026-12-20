@@ -157,7 +157,7 @@ fn pairing(d: f32) -> El {
         .child(label("heading", "Connect to your PC"))
         .child(label(
             "hint",
-            "Scan the QR code on your PC or paste your private Tailscale or OpenTunnel link.",
+            "Scan the QR shown on your PC or paste the full pairing link, including # and the code.",
         ))
         .child(label("scan", "Scan QR"))
         .child(label("pair-link", "Pairing link"))

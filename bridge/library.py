@@ -1,5 +1,6 @@
 """Read-only PDF server and Windows pairing window. No external Python packages."""
 import ctypes
+from collections import deque
 from ctypes import wintypes
 import hashlib
 import hmac
@@ -7,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
 import os
-from queue import Queue
+from queue import Empty, Queue
 from pathlib import Path
 import re
 import secrets
@@ -17,6 +18,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 
 
 PORT = 47836
@@ -25,6 +27,9 @@ STATE = Path(os.environ["LOCALAPPDATA"]) / "FolioQuest"
 KEY = STATE / "library-token.dpapi"
 STOP = STATE / "library.stop"
 CITATION_LIMIT = 2 * 1024 * 1024
+REQUEST_LIMIT = 1_800_000
+INFERENCE_TIMEOUT = 160
+PIPE_LIMIT = 1_048_576
 
 
 def trusted_address(value):
@@ -178,6 +183,93 @@ def listing(entries):
     return json.dumps({"papers": result}).encode("utf-8")
 
 
+class Inference:
+    """The desktop supplies public labels and owns every provider connection."""
+    def __init__(self, stopped):
+        self.stopped = stopped
+        self.catalog = None
+        self.models = set()
+        self.busy = threading.Lock()
+        self.timestamps = deque()
+        self.sequence = 0
+        self.pending = None
+
+    def configure(self, catalog):
+        if not isinstance(catalog, dict) or set(catalog) != {"providers", "selected"}:
+            raise ValueError("Invalid catalog")
+        if not isinstance(catalog["providers"], list):
+            raise ValueError("Invalid providers")
+        selected = catalog["selected"]
+        if not isinstance(selected, dict) or set(selected) != {"id", "model"} or not all(
+                isinstance(v, str) for v in selected.values()):
+            raise ValueError("Invalid selection")
+        for provider in catalog["providers"]:
+            if (not isinstance(provider, dict) or set(provider) != {"id", "name", "models"}
+                    or not isinstance(provider["id"], str) or not provider["id"]
+                    or not isinstance(provider["name"], str)
+                    or not isinstance(provider["models"], list)):
+                raise ValueError("Invalid provider")
+            for name in provider["models"]:
+                if not isinstance(name, str) or not name:
+                    raise ValueError("Invalid model")
+                self.models.add((provider["id"], name))
+        self.catalog = catalog
+
+    def deliver(self, line):
+        pending = self.pending
+        if pending is None:
+            return
+        try:
+            data = json.loads(line.decode("utf-8"))
+        except (ValueError, RecursionError):
+            return
+        if (not isinstance(data, dict) or type(data.get("id")) is not int
+                or data["id"] != pending[0]):
+            return
+        status, body = data.get("status"), data.get("body")
+        key = "answer" if status == 200 else "error"
+        if (type(status) is not int or not (status == 200 or 400 <= status <= 599)
+                or not isinstance(body, dict) or set(body) != {key}
+                or not isinstance(body[key], str)
+                or len(body[key].encode("utf-8", "surrogatepass")) > 128_000):
+            status, body = 502, {"error": "Invalid response from the PC."}
+        if pending[1].empty():
+            pending[1].put((status, body))
+
+    def forward(self, data):
+        if (not isinstance(data, dict) or set(data) != {"provider", "model", "task", "prompt"}
+                or type(data["task"]) is not int or not 0 <= data["task"] <= 5
+                or any(not isinstance(data[k], str) for k in ("provider", "model", "prompt"))
+                or not data["prompt"].strip() or len(data["prompt"]) > 420_000):
+            return 400, {"error": "Invalid explanation request."}
+        if (data["provider"], data["model"]) not in self.models:
+            return 403, {"error": "Choose a model listed by the PC."}
+        now = time.monotonic()
+        while self.timestamps and now - self.timestamps[0] >= 60:
+            self.timestamps.popleft()
+        if len(self.timestamps) >= 12:
+            return 429, {"error": "Too many requests. Try again in a minute."}
+        self.timestamps.append(now)
+        self.sequence += 1
+        replies = Queue(maxsize=1)
+        self.pending = (self.sequence, replies)
+        try:
+            frame = json.dumps({"id": self.sequence, "request": data},
+                               separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            # The handshake has finished and only this one request can write.
+            remaining = memoryview(frame + b"\n")
+            while remaining:
+                remaining = remaining[os.write(sys.stdout.fileno(), remaining):]
+            return replies.get(timeout=INFERENCE_TIMEOUT)
+        except Empty:
+            return 504, {"error": "The PC took too long to respond."}
+        except OSError:
+            self.stopped.set()
+            return 503, {"error": "The PC disconnected."}
+        finally:
+            self.pending = None
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -194,11 +286,69 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
 
-    def do_GET(self):
+    def authorized(self):
         auth = self.headers.get_all("Authorization", [])
-        if len(auth) != 1 or not hmac.compare_digest(
-                auth[0].encode("latin-1"), b"Bearer " + self.server.secret):
+        return len(auth) == 1 and hmac.compare_digest(
+            auth[0].encode("latin-1"), b"Bearer " + self.server.secret)
+
+    def send_json(self, status, value):
+        data = json.dumps(value, separators=(",", ":")).encode("ascii")
+        self.reply(status, len(data), "application/json")
+        self.wfile.write(data)
+
+    def reject_post(self, status, message=None):
+        # Closing with unread upload bytes can reset the connection on Windows
+        # before Android receives the error. Drain only bounded, framed bodies.
+        lengths = self.headers.get_all("Content-Length", [])
+        if ("Transfer-Encoding" not in self.headers and len(lengths) == 1
+                and re.fullmatch("[0-9]{1,10}", lengths[0])
+                and int(lengths[0]) <= REQUEST_LIMIT):
+            remaining = int(lengths[0])
+            while remaining:
+                chunk = self.rfile.read(min(65536, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        if message:
+            return self.send_json(status, {"error": message})
+        self.reply(status)
+
+    def do_POST(self):
+        if self.path != "/v1/explain":
+            return self.reject_post(501)
+        if not self.authorized():
+            return self.reject_post(401)
+        inference = getattr(self.server, "inference", None)
+        if not inference:
+            return self.reject_post(403, "PC explanations are off.")
+        lengths = self.headers.get_all("Content-Length", [])
+        if ("Transfer-Encoding" in self.headers or len(lengths) != 1
+                or not re.fullmatch("[0-9]{1,10}", lengths[0])):
+            return self.send_json(411, {"error": "Content length required."})
+        length = int(lengths[0])
+        if length > REQUEST_LIMIT:
+            return self.send_json(413, {"error": "Choose a smaller context."})
+        if not inference.busy.acquire(blocking=False):
+            return self.reject_post(429, "Another explanation is pending.")
+        try:
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError
+            response = inference.forward(json.loads(raw.decode("utf-8")))
+        except (ValueError, RecursionError):
+            response = 400, {"error": "Invalid JSON request."}
+        finally:
+            inference.busy.release()
+        self.send_json(*response)
+
+    def do_GET(self):
+        if not self.authorized():
             return self.reply(401)
+        if self.path == "/v1/providers":
+            inference = getattr(self.server, "inference", None)
+            if not inference:
+                return self.send_json(403, {"error": "PC explanations are off."})
+            return self.send_json(200, inference.catalog)
         match = re.fullmatch(r"/v1/papers/([0-9a-f]{64})", self.path)
         if not match and self.path != "/v1/papers":
             return self.reply(404)
@@ -280,16 +430,20 @@ def close_route(proc):
     proc.stdout.close()
 
 
-def connect_route(app, port):
-    import tkinter as tk
-    from tkinter import ttk
+def start_route(port):
     node = shutil.which("node.exe")
     if not node:
         raise ValueError("Install Node.js 24 to use OpenTunnel.")
-    proc = subprocess.Popen(
+    return subprocess.Popen(
         [node, str(Path(__file__).with_name("opentunnel.mjs")), str(port)],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         creationflags=subprocess.CREATE_NO_WINDOW, text=True, encoding="utf-8")
+
+
+def connect_route(app, port):
+    import tkinter as tk
+    from tkinter import ttk
+    proc = start_route(port)
     try:
         result = Queue()
         threading.Thread(target=lambda: result.put(proc.stdout.readline(256).strip()),
@@ -314,7 +468,131 @@ def connect_route(app, port):
         raise
 
 
+CONNECT_TIMEOUT = 120
+
+
+def read_control(fd, requests, stopped, inference):
+    # Raw pipe reads avoid holding Python's buffered stdin lock during shutdown.
+    pending = bytearray()
+    first = True
+    try:
+        while chunk := os.read(fd, 4096):
+            pending += chunk
+            while b"\n" in pending:
+                line, pending = pending.split(b"\n", 1)
+                if len(line) > PIPE_LIMIT:
+                    return
+                if first:
+                    requests.put(line)
+                    first = False
+                elif line.strip() == b"stop":
+                    return
+                else:
+                    inference.deliver(line)
+            if len(pending) > PIPE_LIMIT:
+                return
+    except OSError:
+        pass
+    finally:
+        stopped.set()
+
+
+def read_endpoint(proc, endpoints):
+    try:
+        endpoints.put(proc.stdout.readline(256).strip())
+    except (OSError, ValueError):
+        endpoints.put("")
+
+
+def embedded():
+    """Serve one session owned by the desktop process's input pipe."""
+    server = proc = None
+    ready = False
+    stopped = threading.Event()
+    inference = Inference(stopped)
+    requests, endpoints = Queue(), Queue()
+    error = "Choose an accessible, absolute PDF library folder."
+
+    def cancelled():
+        return stopped.is_set() or STOP.exists()
+
+    def receive(queue, seconds):
+        deadline = time.monotonic() + seconds
+        while not cancelled() and time.monotonic() < deadline:
+            try:
+                return queue.get(timeout=0.1)
+            except Empty:
+                if proc and proc.poll() is not None:
+                    break
+        return None
+
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        STOP.unlink(missing_ok=True)
+        threading.Thread(target=read_control, args=(sys.stdin.fileno(), requests, stopped, inference),
+                         daemon=True).start()
+        line = receive(requests, 10)
+        if line is None:
+            return
+        value = json.loads(line.decode("utf-8"))
+        if isinstance(value, dict):
+            if set(value) != {"folder", "providers"}:
+                return
+            error = "Invalid public model list. Restart phone sharing."
+            inference.configure(value["providers"])
+            value = value["folder"]
+            error = "Choose an accessible, absolute PDF library folder."
+        if not isinstance(value, str):
+            return
+        directory = Path(value)
+        if not directory.is_absolute() or not directory.is_dir():
+            return
+        directory = directory.resolve(strict=True)
+        if cancelled():
+            return
+        error = "Cannot start the local PDF server. Check Windows networking."
+        server = LocalServer(("127.0.0.1", 0), Handler)
+        server.library = directory
+        if inference.catalog is not None:
+            server.inference = inference
+        server.secret = secrets.token_urlsafe(32).encode("ascii")
+        error = "Install Node.js 24 and keep opentunnel.mjs next to library.py."
+        proc = start_route(server.server_port)
+        error = "OpenTunnel could not connect. Check Node.js 24 and internet access."
+        threading.Thread(target=read_endpoint, args=(proc, endpoints), daemon=True).start()
+        endpoint = receive(endpoints, CONNECT_TIMEOUT)
+        if cancelled():
+            error = "OpenTunnel connection cancelled."
+            return
+        if endpoint is None or proc.poll() is not None:
+            if proc.poll() is None:
+                error = "OpenTunnel timed out. Check the connection and try again."
+            return
+        link = route_url(endpoint) + "#" + server.secret.decode("ascii")
+        server.timeout = 0.15
+        ready = True
+        print(json.dumps({"link": link}, separators=(",", ":")), flush=True)
+        while not cancelled() and proc.poll() is None:
+            server.handle_request()
+    except (OSError, ValueError, RuntimeError, RecursionError):
+        # Never send exception details, file paths, or provider output to the UI.
+        pass
+    finally:
+        if not ready:
+            try:
+                print(json.dumps({"error": error}, separators=(",", ":")), flush=True)
+            except OSError:
+                pass
+        if server:
+            server.server_close()
+        if proc:
+            close_route(proc)
+
+
 def main():
+    if sys.argv[1:] == ["--embedded"]:
+        embedded()
+        return
     if sys.argv[1:] == ["--stop"]:
         if STATE.exists():
             STOP.touch()
@@ -363,9 +641,12 @@ def main():
         ttk.Label(frame, text="OpenTunnel · Public HTTPS · Pair again after restarting").pack(anchor="w")
     ttk.Label(frame, text=str(directory), wraplength=520).pack(anchor="w", pady=8)
     ttk.Label(frame, text="Pair only with your own devices. Keep this window open while browsing.").pack(anchor="w")
+    ttk.Label(frame, text="Check this address on your phone after scanning", wraplength=520).pack(anchor="w", pady=(12, 0))
+    ttk.Label(frame, text=base, wraplength=520).pack(anchor="w")
     pairing = tk.StringVar()
     entry = ttk.Entry(frame, width=78, state="readonly", textvariable=pairing)
-    entry.pack(fill="x", pady=16)
+    hint = ttk.Label(frame, text="On Android, open PC library → Scan QR.", wraplength=520)
+    hint.pack(anchor="w", pady=(12, 4))
     image = ttk.Label(frame)
     image.pack()
     timer = None
@@ -377,15 +658,17 @@ def main():
             timer = None
         image.configure(image="")
         image.photo = None
-        pairing.set(base)
+        entry.pack_forget()
+        pairing.set("")
         toggle.configure(text="Show QR and code")
 
     def show():
         nonlocal timer
-        if pairing.get() != base:
+        if pairing.get():
             hide()
             return
         pairing.set(base + "#" + server.secret.decode("ascii"))
+        entry.pack(before=image, fill="x", pady=8)
         try:
             from PIL import ImageTk
             image.photo = ImageTk.PhotoImage(qr_image(pairing.get()))

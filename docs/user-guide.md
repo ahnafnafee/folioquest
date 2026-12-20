@@ -4,7 +4,9 @@
 
 FolioQuest presents a research paper one passage at a time. The Windows reader uses Rust, Rune and PDFium. The Android reader uses Android's built-in PDF renderer. Both can read local files offline.
 
-To pair a phone, open **Library → OpenTunnel** on Windows. Check the folder and confirm sharing. Choose **Show QR and code**, then open **PC library** on Android to pair. Anyone with the session code can browse and download your PDFs while sharing is active. Close the phone library window to stop. See the Phone Library README for the Python and Node.js setup.
+To pair a phone, open **Library → Pair phone** on Windows. Check the folder and choose **Start sharing**. On Android, use **PC library → Scan QR** or paste the link from **Copy pairing link**. Anyone with the link can browse and download PDFs while sharing is active. Close the panel to keep reading. Choose **Sharing → Stop sharing** or quit FolioQuest to disconnect. See the Phone Library README for the Python and Node.js setup.
+
+To use Windows providers, turn on **Allow PC models** before **Start sharing**. Pair with the new QR code. In an Android passage, choose **More → Explain → Options → Model → Use PC models**. Pick **Use PC selection** or choose a provider and model. Tap **Ask** to send the question and selected context through the PC. API keys stay on Windows. Anyone with the pairing link can spend provider credit while this option is on.
 
 **Android 15 and newer**  Install the APK and choose **Open a PDF** to read a document from your phone. To browse the PC library, launch **Start Library.cmd** in the **Phone Library** folder on the PC, then pair using **PC library** on the phone. Reading positions are independent on each device. Open **More** for optional **Recall** or **Explain**. To use **Ask**, configure an OpenAI-compatible provider and model on the phone. The API key lasts for the session. See Android/README.md in the source tree or Phone Library/Android.md in the portable archive for setup.
 

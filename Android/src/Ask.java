@@ -16,7 +16,7 @@ final class Ask {
     private static final String[] SCOPES={"This passage","Previous three and this passage","Everything so far","Whole paper"};
     private static final String[] SELECTION_SCOPES={"Selection only","Full passage","Previous three and this passage","Everything so far","Whole paper"};
     private static final String[] STEPS={"Main idea","How it fits together","What you need to know","How it works","Game example","Check your understanding"};
-    private static final int MAIN=0, OPTIONS=1, TASK=2, SCOPE=3, MODEL=4, QUESTION=5;
+    private static final int MAIN=0, OPTIONS=1, TASK=2, SCOPE=3, MODEL=4, QUESTION=5, PHONE=6, PROVIDERS=7, MODELS=8;
     private final Reader r;
     private final Dialog dialog;
     private final int page, pos;
@@ -26,6 +26,10 @@ final class Ask {
     private final Figures figure;
     private LinearLayout body;
     private String base, model, error="";
+    private String pairing,pcProvider,pcName,pcModel;
+    private Library pc;
+    private Library.Catalog catalog;
+    private Library.Provider provider;
     private int screen=MAIN, generation;
     private int modelOrigin=OPTIONS;
     private EditText questionField;
@@ -55,6 +59,10 @@ final class Ask {
             (match.description.isEmpty()?"":"\nPage "+(match.descriptionPage+1)+" "+match.description);
         base=r.prefs.getString("askBase",Model.DEFAULT_BASE);
         model=r.prefs.getString("askModel","");
+        pairing=r.prefs.getString("askPair","");
+        pcProvider=r.prefs.getString("askPcProvider","");
+        pcName=r.prefs.getString("askPcName","");
+        pcModel=r.prefs.getString("askPcModel","");
     }
 
     void show(){
@@ -64,7 +72,6 @@ final class Ask {
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         render(MAIN);
         dialog.show();
-        r.alignActions(dialog.getWindow().getDecorView());
         dialog.getWindow().setLayout(Math.min(r.dp(510),r.getResources().getDisplayMetrics().widthPixels-r.dp(24)),WRAP);
         dialog.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(1,this::back);
     }
@@ -75,13 +82,15 @@ final class Ask {
         pending=null;
     }
     private void back(){
-        if(pending!=null){cancel();render(MAIN);}
+        if(pending!=null){cancel();render(screen==MODEL?MODEL:MAIN);}
         else if(screen==QUESTION){
             lesson.draft=questionField.getText().toString();
             questionField=null;
             render(OPTIONS);
         }
         else if(screen==MODEL)render(modelOrigin);
+        else if(screen==PHONE||screen==PROVIDERS)render(MODEL);
+        else if(screen==MODELS)render(PROVIDERS);
         else if(screen!=MAIN)render(screen==OPTIONS?MAIN:OPTIONS);
         else if(!history.isEmpty()){lesson=history.pop();render(MAIN);}
         else dialog.dismiss();
@@ -107,6 +116,9 @@ final class Ask {
         return value.substring(0,space>55?space:n)+"…";
     }
     private void row(String name,String detail,int icon,Runnable action){
+        row(body,name,detail,icon,action);
+    }
+    private void row(LinearLayout parent,String name,String detail,int icon,Runnable action){
         LinearLayout box=r.stack(12);
         box.setMinimumHeight(r.dp(48));
         box.setFocusable(true);
@@ -126,7 +138,7 @@ final class Ask {
         box.setContentDescription(name);
         box.setOnClickListener(v->action.run());
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(FILL,WRAP);
-        lp.topMargin=r.dp(8);body.addView(box,lp);
+        lp.topMargin=r.dp(8);parent.addView(box,lp);
     }
     private void actions(String name,int icon,Runnable click){
         LinearLayout bar=r.stack(0);
@@ -165,7 +177,7 @@ final class Ask {
     }
 
     private void render(int screen){
-        if(screen==MODEL && this.screen!=MODEL)modelOrigin=this.screen;
+        if(screen==MODEL && (this.screen==MAIN||this.screen==OPTIONS))modelOrigin=this.screen;
         this.screen=screen;
         ScrollView scroll=new ScrollView(r);
         scroll.setBackground(r.shape(r.palette.paper,28));
@@ -180,7 +192,7 @@ final class Ask {
             if(lesson.parts.length>0||pending!=null)line(scopes[lesson.scope],15,r.palette.muted,false);
         }
         if(pending!=null){
-            heading("Waiting for the model");
+            heading(screen==MODEL?"Loading PC models":"Waiting for the model");
             r.action(body,"Cancel",R.drawable.ic_back,false,this::back);
             return;
         }
@@ -192,7 +204,7 @@ final class Ask {
                 heading("Options");
                 row("What do you need?",TASKS[lesson.task],arrow,()->render(TASK));
                 row("Context",scopes[lesson.scope],arrow,()->render(SCOPE));
-                row("Model",model.isEmpty()?"Choose a model":model,arrow,()->render(MODEL));
+                row("Model",usingPc()?"PC · "+pcName+" · "+pcModel:model.isEmpty()?"Choose a model":model,arrow,()->render(MODEL));
                 row("Question",lesson.draft!=null&&!lesson.draft.equals(lesson.question)?"Unsaved draft":
                     lesson.question.isEmpty()?"Optional":brief(lesson.question),arrow,()->render(QUESTION));
                 break;
@@ -217,14 +229,110 @@ final class Ask {
                     change(lesson.task,lesson.scope,q.getText().toString().trim());
                 });
                 break;
-            case MODEL: modelFields();break;
+            case MODEL:
+                if(!usingPc()&&!r.prefs.contains("pair")){modelFields();break;}
+                heading("Model");
+                if(r.prefs.contains("pair"))row("Use PC models","Load providers from your paired PC.",arrow,this::loadProviders);
+                else line("Pair your PC from the library to use its models again.",16,r.palette.ink,false);
+                row("Set up on phone",model.isEmpty()?"Use an API or Tailscale address.":model,arrow,()->render(PHONE));
+                break;
+            case PHONE:modelFields();break;
+            case PROVIDERS:
+                heading("PC providers");
+                for(Library.Provider p:catalog.providers)if(p.id.equals(catalog.selectedId))
+                    row("Use PC selection",p.name+" · "+catalog.selectedModel,R.drawable.ic_pc,()->choose(p,catalog.selectedModel));
+                for(Library.Provider p:catalog.providers)
+                    row(p.name,p.models.size()==1?p.models.get(0):p.models.size()+" models",arrow,()->{
+                        if(p.models.size()==1)choose(p,p.models.get(0));
+                        else{provider=p;render(MODELS);}
+                    });
+                break;
+            case MODELS:
+                heading(provider.name);
+                modelList();
+                break;
         }
         String backLabel=screen==MAIN?(history.isEmpty()?"Back to reading":"Previous answer"):screen==OPTIONS?"Close options":"Back to options";
         if(screen==MODEL&&modelOrigin==MAIN)backLabel="Back";
+        if(screen==PHONE||screen==PROVIDERS)backLabel="Back to model";
+        if(screen==MODELS)backLabel="Back to providers";
         r.action(body,backLabel,R.drawable.ic_back,false,this::back);
         if(screen==MAIN&&!history.isEmpty())r.action(body,"Back to reading",R.drawable.ic_passage,false,dialog::dismiss);
     }
 
+    private boolean usingPc(){return !pairing.isEmpty();}
+    private Library paired()throws IOException{
+        return new Library(r.prefs.getString("pair",""),
+            (r.getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0);
+    }
+    private boolean current(String id){
+        try{return !id.isEmpty()&&paired().pairingId().equals(id);}
+        catch(IOException e){return false;}
+    }
+    private void loadProviders(){
+        final Library server;
+        try{server=paired();}catch(IOException e){error=e.getMessage();render(MODEL);return;}
+        int token=++generation;
+        pending=new FutureTask<>(()->{
+            Library.Catalog loaded=null;
+            String message="";
+            try{loaded=server.providers();}
+            catch(IOException e){message=e.getMessage();}
+            catch(RuntimeException e){message="Could not load PC models.";}
+            Library.Catalog result=loaded;
+            String failure=message;
+            r.runOnUiThread(()->{
+                if(token!=generation||!dialog.isShowing()||r.isDestroyed())return;
+                pending=null;
+                if(!current(server.pairingId())){error="PC pairing changed. Load models again.";render(MODEL);return;}
+                if(result==null){error=failure==null?"Check the PC connection.":failure;render(MODEL);return;}
+                pc=server;catalog=result;render(PROVIDERS);
+            });
+        },null);
+        new Thread(pending,"FolioQuest-Providers").start();
+        render(MODEL);
+    }
+    private void modelList(){
+        EditText search=provider.models.size()>10?input("Filter models","",InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS):null;
+        LinearLayout list=r.stack(0);
+        body.addView(list);
+        Runnable refresh=()->{
+            String query=search==null?"":search.getText().toString().toLowerCase(java.util.Locale.ROOT);
+            list.removeAllViews();
+            int count=0;
+            for(String id:provider.models){
+                if(!id.toLowerCase(java.util.Locale.ROOT).contains(query))continue;
+                if(count++>=20){
+                    list.addView(r.text("Type more to narrow the list.",15,r.palette.muted,false));
+                    break;
+                }
+                boolean active=provider.id.equals(pcProvider)&&id.equals(pcModel)&&pc.pairingId().equals(pairing);
+                row(list,id,"",active?R.drawable.ic_check:0,()->choose(provider,id));
+            }
+            if(count==0)list.addView(r.text("No matching models.",16,r.palette.muted,false));
+        };
+        refresh.run();
+        if(search!=null)search.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int a,int b,int c){}
+            public void onTextChanged(CharSequence s,int a,int b,int c){}
+            public void afterTextChanged(android.text.Editable s){refresh.run();}
+        });
+    }
+    private void choose(Library.Provider p,String id){
+        if(!current(pc.pairingId())){error="PC pairing changed. Load models again.";render(MODEL);return;}
+        if(!pairing.equals(pc.pairingId())||!p.id.equals(pcProvider)||!id.equals(pcModel))keepAnswer();
+        pairing=pc.pairingId();pcProvider=p.id;pcName=p.name;pcModel=id;
+        r.prefs.edit().putString("askPair",pairing).putString("askPcProvider",pcProvider)
+            .putString("askPcName",pcName).putString("askPcModel",id).apply();
+        render(MAIN);
+    }
+    private void keepAnswer(){
+        if(lesson.parts.length==0)return;
+        history.push(lesson);
+        Lesson next=new Lesson();
+        next.scope=lesson.scope;next.task=lesson.task;next.question=lesson.question;next.draft=lesson.draft;
+        lesson=next;
+    }
     private void modelFields(){
         heading("Model");
         line("Use an OpenAI-compatible endpoint over HTTPS or Tailscale.",15,r.palette.muted,false);
@@ -243,14 +351,11 @@ final class Ask {
             String host=url.getText().toString().trim(), name=id.getText().toString().trim(), k=key.getText().toString().trim();
             if(host.equals(base)&&k.isEmpty()&&!forget.isChecked())k=oldKey;
             try{new Model(host,name,k);}catch(IOException e){r.notice(e.getMessage());return;}
-            if(lesson.parts.length>0&&(!base.equals(host)||!name.equals(model))){
-                history.push(lesson);
-                Lesson next=new Lesson();
-                next.scope=lesson.scope;next.task=lesson.task;next.question=lesson.question;next.draft=lesson.draft;
-                lesson=next;
-            }
+            if(usingPc()||!base.equals(host)||!name.equals(model))keepAnswer();
+            pairing="";
             base=host;model=name;r.askKey=k;r.askHost=host;
-            r.prefs.edit().putString("askBase",base).putString("askModel",model).apply();
+            r.prefs.edit().putString("askBase",base).putString("askModel",model).remove("askPair")
+                .remove("askPcProvider").remove("askPcName").remove("askPcModel").apply();
             render(MAIN);
         });
     }
@@ -260,9 +365,12 @@ final class Ask {
         if(parts.length==0){
             heading(TASKS[lesson.task]);
             if(lesson.task==4)line("Can cycling telemetry predict self-reported absorption?",17,r.palette.accent,true);
-            if(model.isEmpty())line("Choose a model before sending any text.",15,r.palette.muted,false);
+            boolean ready=usingPc()?current(pairing):!model.isEmpty();
+            if(usingPc()&&ready)line("Ask sends your text and question through your PC to "+pcName+" · "+pcModel+". The provider may process it remotely.",15,r.palette.muted,false);
+            else if(usingPc())line("Your PC pairing changed. Choose a model again.",15,r.palette.muted,false);
+            else if(model.isEmpty())line("Choose a model before sending any text.",15,r.palette.muted,false);
             else line("Ask sends your text and question to "+model+" at "+base+".",15,r.palette.muted,false);
-            if(!model.isEmpty()||original!=null)line(scopes[lesson.scope],16,r.palette.accent,true);
+            if(ready||original!=null)line(scopes[lesson.scope],16,r.palette.accent,true);
             if(original!=null){
                 Lesson editing=lesson;
                 EditText q=input("Question (optional)",editing.question,
@@ -277,7 +385,7 @@ final class Ask {
                     }
                 });
             }
-            if(model.isEmpty())actions("Set up",R.drawable.ic_pc,()->render(MODEL));
+            if(!ready)actions("Set up",R.drawable.ic_pc,()->render(MODEL));
             else actions("Ask",R.drawable.ic_next,this::send);
         }else if(lesson.task==5 && parts.length==5){
             heading("Quick check");prose(parts[0]);
@@ -300,15 +408,30 @@ final class Ask {
 
     private void send(){
         final Model client;
-        try{client=new Model(base,model,base.equals(r.askHost)?r.askKey:"");}
+        final Library server;
+        try{
+            server=usingPc()?paired():null;
+            if(server!=null&&!server.pairingId().equals(pairing))throw new IOException("Choose a model for this PC.");
+            client=server==null?new Model(base,model,base.equals(r.askHost)?r.askKey:""):null;
+        }
         catch(IOException e){error=e.getMessage();render(MAIN);return;}
         int token=++generation;
         int scope=lesson.scope,task=lesson.task;
+        String providerId=pcProvider,providerName=pcName,modelId=pcModel;
         String question=(figure==null?"":"Explain "+figure.name+" from the caption and excerpts. No picture is available. Never infer unseen details. ")+lesson.question;
         java.io.File file=r.file;
         pending=new FutureTask<>(()->{
             String result;
-            try{result=client.ask(file,page,pos,target,scope,task,question,original);}
+            try{
+                if(server!=null){
+                    String prompt=Model.prompt(file,page,pos,target,scope,question,original);
+                    if(!current(server.pairingId()))throw new IOException("PC pairing changed. Choose a model again.");
+                    // Desktop provider IDs are numbered slots and can change between sessions.
+                    if(!server.providers().offers(providerId,providerName,modelId)||!current(server.pairingId()))
+                        throw new IOException("The PC model list changed. Choose a model again.");
+                    result=server.explain(providerId,modelId,task,prompt);
+                }else result=client.ask(file,page,pos,target,scope,task,question,original);
+            }
             catch(IOException e){String reason=e.getMessage();r.runOnUiThread(()->finish(token,null,reason));return;}
             catch(RuntimeException e){r.runOnUiThread(()->finish(token,null,"The model did not respond."));return;}
             String answer=result.replaceAll("[\\[(]p\\.\\s*(\\d+)[\\])]","(page $1)");
@@ -320,7 +443,8 @@ final class Ask {
     private void finish(int token,String text,String reason){
         if(token!=generation||!dialog.isShowing()||r.isDestroyed())return;
         pending=null;
-        if(text==null)error=reason;
+        if(usingPc()&&!current(pairing))error="PC pairing changed. Choose a model again.";
+        else if(text==null)error=reason==null?"Check your model connection.":reason;
         else {
             String[] fields=java.util.Arrays.stream(text.split("\\|\\|\\|")).map(String::trim).filter(s->!s.isEmpty()).toArray(String[]::new);
             if(lesson.task==5 && fields.length!=5)error="The model did not return three choices. Ask again or change model.";

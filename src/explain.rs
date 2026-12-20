@@ -538,6 +538,20 @@ pub fn run(
 ) -> Result<Reply> {
     run_with_png(cfg, prompt, cancel, None)
 }
+pub(crate) fn phone_prompt(task:usize, prompt:&str)->String{
+    let research=if task==4{RESEARCH}else{""};
+    format!("{}\n{research}\n{prompt}",PROMPTS[task])
+}
+
+pub(crate) fn run_phone(cfg:Config,prompt:String,cancel:async_channel::Receiver<()>)->Result<Reply>{
+    tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async{
+        tokio::select!{
+            biased;
+            _=cancel.recv()=>bail!("Cancelled"),
+            result=tokio::time::timeout(Duration::from_secs(145),request(cfg,Some(prompt),None))=>result?,
+        }
+    })
+}
 pub fn run_image(
     cfg: Config,
     prompt: Option<String>,

@@ -13,6 +13,8 @@ mod tutor_view;
 use crate::icons::icon;
 use crate::{Action as Cmd, Panel, Reader, model::*};
 use rune::{Color, Cx, El, TextStyle, Tx};
+#[path = "phone_view.rs"]
+mod phone_view;
 #[path = "shell.rs"]
 mod shell;
 const TINT: [u32; PALETTES.len()] = [
@@ -203,6 +205,7 @@ fn command_icon(action: &Cmd) -> Option<&'static str> {
         Cmd::Return => "undo-2",
         Cmd::Pin => "pin",
         Cmd::Ocr(_) => "scan-text",
+        Cmd::Phone(crate::phone::Control::Open) => "scan-qr-code",
         Cmd::Library => "book-open",
         Cmd::Home => "house",
         Cmd::Open | Cmd::Folder => "folder-open",
@@ -347,7 +350,7 @@ impl Reader {
         };
         let glyph_color = if active { fg } else { PALETTES[self.s.theme].5 };
         let mut button = rune::row()
-            .key(if matches!(a, Cmd::OpenTunnel) {
+            .key(if matches!(a, Cmd::Phone(crate::phone::Control::Open)) {
                 "pair-phone".to_string()
             } else {
                 format!("control-{id}")

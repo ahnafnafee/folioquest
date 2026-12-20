@@ -67,7 +67,8 @@ impl Reader {
                 text("FolioQuest", 19., wordmark(self.s.theme))
                     .font(rune::TextStyle::new(19., 700.)),
             );
-        let side = 160.;
+        let sharing = self.phone.session.is_some() && self.panel != Panel::Library;
+        let side = if sharing { 248. } else { 160. };
         if self.book.is_some() {
             brand = brand.w(side);
             if matches!(self.panel, Panel::Read | Panel::More) {
@@ -89,6 +90,9 @@ impl Reader {
         let mut progress = 0.;
         if let Some(b) = &self.book {
             let mut actions = rune::row().w(side).items_center().justify_end();
+            if sharing {
+                actions = actions.gap(8.).child(self.phone_button(cx));
+            }
             if self.panel == Panel::Read {
                 actions = actions.child(self.btn(cx, "More", Show(Panel::More), false));
             }
@@ -170,6 +174,9 @@ impl Reader {
         } else {
             let mut actions =
                 row().child(self.btn(cx, "Library", Library, self.panel == Panel::Library));
+            if sharing {
+                actions = actions.child(self.phone_button(cx));
+            }
             if !home {
                 actions = actions.child(self.btn(
                     cx,
@@ -324,5 +331,6 @@ impl Reader {
                     .child(foot),
             )
             .children(self.lightbox(cx, viewport))
+            .children(self.phone_overlay(cx, viewport))
     }
 }

@@ -37,7 +37,7 @@ impl Reader {
                         ink,
                     ))
                     .child(text(folder, 14., muted).min_w(0.).grow(1.).truncate())
-                    .child(self.btn(cx, "OpenTunnel", OpenTunnel, false))
+                    .child(self.phone_button(cx))
                     .child(self.btn(cx, "Change folder", Folder, false)),
             )
             .child(text(

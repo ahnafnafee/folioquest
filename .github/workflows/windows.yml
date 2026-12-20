@@ -55,6 +55,9 @@ jobs:
             [IO.File]::WriteAllText((Resolve-Path $file).Path, ($text -replace $pattern, ('${1}' + $env:VERSION + '"')))
           }
           ./tools/Build.ps1
+          python -B -m unittest discover -s bridge
+          if ($LASTEXITCODE) { throw "Bridge checks failed" }
+          cargo test --locked --release --target x86_64-pc-windows-msvc inline_pairing -- --ignored
       - name: Verify portable contents
         shell: pwsh
         run: |
@@ -132,9 +135,11 @@ jobs:
           done
           python3 tests/launcher.py
           mkdir -p build/check
-          javac -encoding UTF-8 -d build/check -cp "$jar" src/{Library,Passages,Figures,Model,Palette,RecentPapers,Catalog}.java tests/{Pairing,Passages,Figures,Model,Palette,History,Catalog}Test.java
-          for suite in Pairing Passages Figures Model Palette History Catalog; do
-            java -cp "build/check:$jar" "app.folioquest.reader.${suite}Test"
+          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20251224/json-20251224.jar -o build/json.jar
+          echo '2a3438fbf9293174ea82bdfa35e83d8b965cfe6bddc034a1ac5d60107174c209  build/json.jar' | sha256sum -c -
+          javac -encoding UTF-8 -d build/check -cp "$jar" src/{Library,Passages,Figures,Model,Palette,RecentPapers,Catalog,PageSwipe}.java tests/{Pairing,Passages,Figures,Model,Palette,History,Catalog,PageSwipe,PcModels}Test.java
+          for suite in Pairing Passages Figures Model Palette History Catalog PageSwipe PcModels; do
+            java -cp "build/check:build/json.jar:$jar" "app.folioquest.reader.${suite}Test"
           done
       - name: Build unsigned APK
         run: |

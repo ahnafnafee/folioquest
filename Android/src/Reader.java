@@ -123,7 +123,7 @@ public final class Reader extends Activity {
         b.setTextSize(16);b.setTextColor(primary?palette.onAccent:palette.accent);
         b.setTypeface(Typeface.create(font,650,false));
         b.setBackground(buttonBackground(primary));
-        b.setPadding(dp(12),dp(10),dp(12),dp(10));b.setMinimumHeight(dp(50));
+        b.setPaddingRelative(dp(stacked?18:12),dp(10),dp(12),dp(10));b.setMinimumHeight(dp(50));
         b.setOnClickListener(v->click.run());return b;
     }
     android.graphics.drawable.RippleDrawable buttonBackground(boolean primary){
@@ -143,10 +143,11 @@ public final class Reader extends Activity {
             for(int i=0;i<group.getChildCount();i++)collectActions(group.getChildAt(i),buttons);
         }
     }
-    // All stacked rows share a center axis, including Resume inside the padded card.
+    // Home keeps its centered action group. Dialogs use a fixed leading inset.
     // Measure the text at the actual system scale and let long labels wrap after the icon.
     void alignActions(View scope){
         scope.getViewTreeObserver().addOnGlobalLayoutListener(()->{
+            if(!screen.equals("home")||scope!=root)return;
             List<Button> buttons=new ArrayList<>();
             collectActions(scope,buttons);
             int widest=0,available=Integer.MAX_VALUE;
@@ -173,9 +174,16 @@ public final class Reader extends Activity {
         root.addView(top,FILL,dp(56));
     }
     LinearLayout area(){
-        ScrollView sc=new ScrollView(this); sc.setFillViewport(true);
+        ScrollView sc=screen.equals("read")?new ReadingScroll(this):new ScrollView(this);
+        sc.setFillViewport(true);
         LinearLayout box=stack(0);sc.addView(box,FILL,WRAP);
         root.addView(sc,new LinearLayout.LayoutParams(FILL,0,1));return box;
+    }
+    boolean selectingPassage(){
+        return selectionMode!=null||readingPanel!=null&&readingPanel.hasTextSelection();
+    }
+    boolean touchesGuide(MotionEvent event){
+        return readingPanel!=null&&readingPanel.touchesGuide(event);
     }
     void notice(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     interface Task{Runnable run()throws Exception;}
@@ -432,7 +440,7 @@ public final class Reader extends Activity {
             action(panel,"Connect",R.drawable.ic_link,true,()->{confirm.dismiss();connect(link);});
             action(panel,"Cancel",R.drawable.ic_back,false,confirm::dismiss);
             showMenu(confirm,panel);
-        }catch(IOException bad){notice("Use a valid FolioQuest pairing link from your PC.");}
+        }catch(IOException bad){notice(bad.getMessage());}
     }
     void connect(String link){
         work("Loading titles…",()->{
@@ -806,13 +814,12 @@ public final class Reader extends Activity {
         String mode=pageTools?"page":passages.isEmpty()?"scan":source?"source":part>=0?"part":"prose";
         if(pageTools)dialog.setOnCancelListener(d->more());
         float label=text("",16,palette.accent,true).getPaint().measureText("Open PDF ");
-        boolean stacked=menuWidth()-dp(44)<2*(dp(46)+label);
+        boolean stacked=menuWidth()-dp(44)<2*(dp(60)+label);
         showMenu(dialog,new RunePanel(this,RunePanel.TOOLS,title,mode,"",stacked,dialog));
     }
     void showMenu(Dialog dialog,View menu){
         ScrollView scroll=new ScrollView(this);scroll.addView(menu);
         dialog.setContentView(scroll);dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
-        alignActions(scroll);
         dialog.show();dialog.getWindow().setLayout(menuWidth(),WRAP);
     }
 }

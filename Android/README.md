@@ -4,6 +4,8 @@ For Android 15 or later, install the [signed universal APK](https://github.com/a
 
 ## Reading
 
+Swipe left across a passage to advance and right to go back. Scroll vertically to read long passages. Start away from the screen edges. Swipes pause during text selection.
+
 Long-press a word in a passage or phrase, adjust the selection handles, then tap **Explain selection**. The highlighted text is the default context. Add an optional question and tap **Ask** when ready.
 
 Choose **Theme** on the home screen or **More → Reading settings → Theme** while reading. In the original page view, choose **More → Theme**. The thirteen color choices match Windows, including high-contrast and blue variants. Your phone remembers its choice. Original PDF pages keep their printed colors.
@@ -28,18 +30,20 @@ Tap the **×** beside a title to remove its offline copy, or choose **Clear rece
 
 Open **More → Explain** while reading a passage. **Options → Question** opens the question field directly. Choose **What do you need?** for a step-by-step explanation, plain language, definitions, a cycling game example, a connection to FlowGate or a quick check. **Context** defaults to this passage. You can include the previous three passages, everything so far or the whole paper.
 
-Use **Set up** or **Options → Model** to enter an OpenAI-compatible API base, model ID and optional API key. The phone can reach an HTTPS endpoint or your own server at a Tailscale IPv4 address, for example `http://100.64.0.1:1234/v1`. Use the actual address and port of your model server. Library pairing is separate. The app remembers the base and model ID, and holds the API key in memory for this activity only.
+Use **Set up** or **Options → Model** to enter an OpenAI-compatible API base, model ID and optional API key. The phone can reach an HTTPS endpoint or your own server at a Tailscale IPv4 address, for example `http://100.64.0.1:1234/v1`. Use the actual address and port of your model server. Use **Set up on phone** for this direct connection. The app remembers the base and model ID, and holds the API key in memory for this activity only.
 
 Only tapping **Ask** sends the selected text, context and question to the configured endpoint. For figures and tables, **Explain the text** uses available caption and reference text. The model receives no page images. Check its answers against the original. Large context requests are limited to 400,000 characters.
 
 ## PC library
+
+To use Windows providers, turn on **Allow PC models** before **Start sharing**. Pair with the new QR code. In an Android passage, choose **More → Explain → Options → Model → Use PC models**. Pick **Use PC selection** or choose a provider and model. Tap **Ask** to send the question and selected context through the PC. API keys stay on Windows. Anyone with the pairing link can spend provider credit while this option is on. A standalone library bridge only shares PDFs. If the PC model list changes, stop sharing and pair again.
 
 The library shows 24 papers per page. Tap the page count to jump to a page. Tap the sort field to choose a paper number, title, first author, publication year or venue when available. The arrow reverses the order. Search includes filenames and citation details. Search starts with relevance and remembers its sort separately from browsing.
 
 Start the FolioQuest library bridge on your PC. Choose one route.
 
 - **Tailscale** requires both devices on the same tailnet. The app accepts Tailscale IPv4 addresses on port 47836. HTTP relies on the Tailscale tunnel for transport security. Debug builds also accept 10.0.2.2 on that port for emulator tests.
-- **OpenTunnel** starts from **Library → OpenTunnel** in the Windows reader. Confirm the folder and choose **Show QR and code**. OpenTunnel is optional and routes library traffic through the tunnel provider. Keep the tunnel active. Paste the full link in the form `https://<route>.<id>.opentunnel.xyz#<token>` with lowercase hostname labels and no explicit port, slash, path or query. HTTPS uses port 443.
+- **OpenTunnel** starts from **Library → Pair phone** in the Windows reader. Confirm the folder with **Start sharing**. Scan the QR code or use **Copy pairing link** on Windows. OpenTunnel is optional and routes library traffic through the tunnel provider. Keep the tunnel active. Paste the full link in the form `https://<route>.<id>.opentunnel.xyz#<token>` with lowercase hostname labels and no explicit port, slash, path or query. HTTPS uses port 443.
 
 Tap **PC library** and choose **Scan QR** to scan the code shown on the PC. Google Play services handles scanning without giving FolioQuest camera access. If the scanner is unavailable, paste the link and tap **Check link**. Confirm the displayed address matches the PC, then tap **Connect**. Filter titles and tap one to download that PDF. Keep the PC awake to open other papers. The app refuses redirects and never switches routes automatically. To change routes, use **Disconnect PC**, then pair again. This removes the stored link and leaves recent papers available offline.
 

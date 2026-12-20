@@ -35,6 +35,8 @@ The workflow also runs the Java tests. Gradle cross-compiles the Rune library fo
 
 From `bridge/`, run `python -B -m unittest -v` for local library tests and `node test-tunnel.mjs` for the simulated OpenTunnel route. See [phone library setup](bridge/README.md) for dependencies and pairing.
 
+Run `python -B Android/tests/paired_bridge.py` with a JDK, Android SDK and org.json in the Gradle cache to exercise phone provider selection against a loopback bridge. On Windows, run `cargo test --locked --release --target x86_64-pc-windows-msvc inline_pairing -- --ignored` to exercise the desktop side with a synthetic tunnel and model.
+
 ## Historical verification before the Rune migration
 
 The development host ran the PDFium reference check in tools/check_pdf.py using Linux PDFium 153.0.7999.0 from pypdfium2 5.13.0. This exercises the C library, independently of the Rust interface.

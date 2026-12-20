@@ -36,7 +36,16 @@ public class PairingTest {
                 "https://bad.id.opentunne1.xyz","https://"+"a".repeat(64)+".id.opentunnel.xyz"})
             check(bad+"#test-token",true,false);
         check(url+"#tiny",false,false);
-        check(url,false,false);
+        for(String bare:new String[]{url,url+"/",url+"#"}){
+            try{
+                new Library(bare,false);
+                throw new AssertionError("Accepted an address without a code");
+            }catch(IOException expected){
+                if(!expected.getMessage().contains("Missing pairing code") || expected.getMessage().contains(host))
+                    throw new AssertionError("Missing private pairing guidance");
+                checks++;
+            }
+        }
         System.out.println(checks+" pairing checks passed.");
     }
 }
