@@ -1,6 +1,53 @@
 use super::*;
 
 impl Reader {
+    pub(crate) fn scroll_key(&self) -> String {
+        let home = self.book.is_none() && self.panel == Panel::Read;
+        let pos = self.book.as_ref().map(|b| b.journal.at).unwrap_or(0);
+        let document = self
+            .book
+            .as_ref()
+            .and_then(|b| b.save_path.file_stem())
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let reading = matches!(self.panel, Panel::Read | Panel::Split) && !home;
+        if reading {
+            format!("reading-{document}-{:?}", self.panel)
+        } else {
+            format!(
+                "scroll-{document}-{:?}-{pos}-{}-{}",
+                self.panel,
+                match self.panel {
+                    Panel::Explain => format!(
+                        "{}-{}-{}-{}-{:?}-{}-{:?}",
+                        self.s.explainer.task,
+                        self.tutor.options,
+                        self.tutor.details,
+                        self.tutor.original,
+                        self.tutor.field,
+                        self.tutor.history.len(),
+                        self.tutor.section
+                    ),
+                    Panel::Library =>
+                        format!("{:?}-{:?}-{}", self.section, self.library_sort(), self.edit),
+                    Panel::Map => self.offset.to_string(),
+                    Panel::More | Panel::Settings => format!("{:?}", self.section),
+                    Panel::Recall => self.visible.to_string(),
+                    _ => String::new(),
+                },
+                if self.panel == Panel::Explain {
+                    self.tutor.generation as usize * 4
+                        + usize::from(!self.tutor.answer.is_empty())
+                        + 2 * usize::from(self.tutor.cancel.is_some())
+                } else if self.panel == Panel::Library {
+                    self.offset
+                } else {
+                    0
+                }
+            )
+        }
+    }
+
     pub(crate) fn view(&self, cx: &mut rune::Cx<Self>) -> rune::El {
         use Cmd::*;
         let viewport = cx.window_size();
@@ -182,6 +229,7 @@ impl Reader {
                 false,
             ))
         }
+        let reduced = cx.system_reduced_motion() || cx.is_reduced_motion();
         let mut center = col().w_full().items_center().padding(20.);
         // A minimum height centers short passages while long ones grow from the top.
         if self.book.is_some()
@@ -201,46 +249,8 @@ impl Reader {
                     .padding(12.),
             );
         }
-        let pos = self.book.as_ref().map(|b| b.journal.at).unwrap_or(0);
-        let document = self
-            .book
-            .as_ref()
-            .and_then(|b| b.save_path.file_stem())
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        let scroll_id = format!(
-            "scroll-{document}-{:?}-{pos}-{}-{}",
-            self.panel,
-            match self.panel {
-                Panel::Explain => format!(
-                    "{}-{}-{}-{}-{}-{:?}-{}-{:?}",
-                    self.s.explainer.task,
-                    self.tutor.shown,
-                    self.tutor.options,
-                    self.tutor.details,
-                    self.tutor.original,
-                    self.tutor.field,
-                    self.tutor.history.len(),
-                    self.tutor.section
-                ),
-                Panel::Library =>
-                    format!("{:?}-{:?}-{}", self.section, self.library_sort(), self.edit),
-                Panel::Map => self.offset.to_string(),
-                Panel::Split => self.word.to_string(),
-                Panel::More | Panel::Settings => format!("{:?}", self.section),
-                Panel::Recall => self.visible.to_string(),
-                _ => String::new(),
-            },
-            if self.panel == Panel::Explain {
-                self.tutor.generation as usize * 4
-                    + usize::from(!self.tutor.answer.is_empty())
-                    + 2 * usize::from(self.tutor.cancel.is_some())
-            } else if self.panel == Panel::Library {
-                self.offset
-            } else {
-                0
-            }
-        );
+        let reading = matches!(self.panel, Panel::Read | Panel::Split) && !home;
+        let scroll_id = self.scroll_key();
         let (inset, width) = if home {
             (0., home_width(viewport.0))
         } else {
@@ -249,6 +259,9 @@ impl Reader {
         center = center.child(
             col()
                 .key("content")
+                .when(reading && !reduced, |c| {
+                    c.frame_motion(rune::Curve::tween(0.155, rune::Easing::EASE_OUT))
+                })
                 .padding(inset)
                 .w(width + inset + inset)
                 .radius(40.)
@@ -270,14 +283,24 @@ impl Reader {
         } else {
             head.w_full()
         };
-        let mut shell = rune::col().w_full().h_full().fill(rgb(bg)).child(head);
+        let mut shell = rune::col()
+            .when(reduced, |s| s.instant_changes())
+            .w_full()
+            .h_full()
+            .fill(rgb(bg))
+            .child(head);
         if self.book.is_some() && self.panel == Panel::Read {
             shell = shell.child(
-                rune::row()
-                    .h(4.)
-                    .w_full()
-                    .fill(rgb(soft))
-                    .child(rune::el().h_full().fill(rgb(accent)).w_frac(progress)),
+                rune::row().h(4.).w_full().fill(rgb(soft)).child(
+                    rune::el()
+                        .key("progress")
+                        .h_full()
+                        .fill(rgb(accent))
+                        .w_frac(progress)
+                        .when(!reduced, |p| {
+                            p.frame_motion(rune::Curve::tween(0.155, rune::Easing::EASE_OUT))
+                        }),
+                ),
             );
         }
         shell

@@ -53,7 +53,7 @@ impl Reader {
         true
     }
 
-    pub(crate) fn selectable_passage(&self, _cx: &Cx<Self>) -> El {
+    pub(crate) fn selectable_passage(&self, cx: &Cx<Self>) -> El {
         let Some(book) = &self.book else { return col() };
         let p = book.current();
         let size = self.s.size as f32;
@@ -67,7 +67,7 @@ impl Reader {
             .color(Color::srgb(PALETTES[self.s.theme].3))
             .selectable(true)
             .selection_style(highlight(self.s.theme));
-        col()
+        let group = col()
             .w_full()
             .selection_group(true)
             .on_selection_change(|s: &mut Reader, change, _| {
@@ -81,7 +81,8 @@ impl Reader {
                     dragging: change.dragging(),
                 };
             })
-            .child(passage)
+            .child(passage);
+        crate::view::changing_text(cx, group, format!("passage-{}", book.journal.at))
     }
 }
 

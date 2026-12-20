@@ -209,6 +209,19 @@ fn command_icon(action: &Cmd) -> Option<&'static str> {
         _ => return None,
     })
 }
+// Give the outgoing text a head start so two readable lines never overlap.
+pub(crate) fn changing_text(cx: &Cx<Reader>, body: El, key: String) -> El {
+    let body = body.key(key);
+    if cx.system_reduced_motion() || cx.is_reduced_motion() {
+        return body;
+    }
+    body.transition(rune::Transition::opacity())
+        .transition_motion(
+            rune::Curve::tween(0.120, rune::Easing::EASE_OUT),
+            rune::Curve::tween(0.050, rune::Easing::EASE_IN),
+        )
+        .enter_delay(0.035)
+}
 fn rgb(value: u32) -> Color {
     Color::srgb(value)
 }
@@ -1034,7 +1047,7 @@ impl Reader {
  let parts=phrases(&p.text);
  body=body.child(metadata(format!("Part {} of {}",self.word+1,parts.len()),16.,accent));
  for (n,part) in parts.iter().enumerate().take(self.word+1){
- body=body.child(if n==self.word{self.passage(part,ink).border_sides([0.,0.,0.,4.],rgb(accent)).pl(16.)}else{text(part,17.,muted)})
+ body=body.child(changing_text(cx,if n==self.word{self.passage(part,ink).border_sides([0.,0.,0.,4.],rgb(accent)).pl(16.)}else{text(part,17.,muted)},format!("part-{n}")))
  }
  body=body.child(row().child(self.btn(cx,"← Back",Next(-1),false)).child(self.btn(cx,if self.word+1==parts.len(){"Full sentence →"}else{"Next part →"},Next(1),true)).child(self.btn(cx,"Explain this part   E",Tutor(crate::tutor::Command::Open),false)).child(self.btn(cx,"Find a term",Show(Panel::Find),false)));
  }

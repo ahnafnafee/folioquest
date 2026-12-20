@@ -527,13 +527,37 @@ impl Reader {
         }
         true
     }
+    fn reading_position(&self) -> (Panel, usize, usize) {
+        (
+            self.panel,
+            self.book.as_ref().map_or(0, |b| b.journal.at),
+            match self.panel {
+                Panel::Split => self.word,
+                Panel::Explain => self.tutor.shown,
+                _ => 0,
+            },
+        )
+    }
     fn action(&mut self, a: Action, cx: &mut Tx) {
         let selected = self.selected_passage().is_some();
+        let before = self.reading_position();
         self.apply_action(a, cx);
+        self.transition_reading(before, cx);
         if selected && self.selected_passage().is_none() {
             cx.clear_text_selection();
         }
         self.sync_field(cx);
+    }
+    fn transition_reading(&self, before: (Panel, usize, usize), cx: &mut Tx) {
+        if before != self.reading_position() && before.0 == self.panel {
+            match self.panel {
+                Panel::Read | Panel::Split | Panel::Explain => {
+                    cx.scroll_to_instant(self.scroll_key(), 0., 0.);
+                    cx.animated();
+                }
+                _ => {}
+            }
+        }
     }
     fn apply_action(&mut self, a: Action, cx: &mut Tx) {
         use Action::*;
@@ -1211,31 +1235,7 @@ fn main() {
 fn rune_layout_keeps_reader_and_library_inside_window() {
     use rune::{Env, Runtime};
     for (width, height) in [(760., 560.), (1100., 790.)] {
-        let mut reader = Reader::new();
-        reader.s = Settings::default();
-        let temp = tempfile::tempdir().unwrap();
-        let title = "Exercise and sustained attention ".repeat(8);
-        let path = temp.path().join("sample.pdf");
-        std::fs::write(&path, b"").unwrap();
-        reader.papers = library::papers(temp.path()).unwrap();
-        reader.book = Some(Book {
-            title,
-            path,
-            diagrams: vec![],
-            guides: vec![],
-            data: Default::default(),
-            password: String::new(),
-            raw: vec![String::new()],
-            ps: vec![Passage {
-                text: "An exercise game adjusts the feedback as the rider changes cadence.".into(),
-                heading: "Abstract".into(),
-                page: 0,
-                blank: false,
-            }],
-            journal: Default::default(),
-            save_path: temp.path().join("sample.json"),
-            temp,
-        });
+        let reader = sample_reader();
         let mut rt = Runtime::new(
             reader,
             Reader::view,
@@ -1268,5 +1268,104 @@ fn rune_layout_keeps_reader_and_library_inside_window() {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+fn sample_reader() -> Reader {
+    let mut reader = Reader::new();
+    reader.s = Settings::default();
+    let temp = tempfile::tempdir().unwrap();
+    let title = "Exercise and sustained attention ".repeat(8);
+    let path = temp.path().join("sample.pdf");
+    std::fs::write(&path, b"").unwrap();
+    reader.papers = library::papers(temp.path()).unwrap();
+    reader.book = Some(Book {
+        title,
+        path,
+        diagrams: vec![],
+        guides: vec![],
+        data: Default::default(),
+        password: String::new(),
+        raw: vec![String::new()],
+        ps: vec![Passage {
+            text: "An exercise game adjusts the feedback as the rider changes cadence.".into(),
+            heading: "Abstract".into(),
+            page: 0,
+            blank: false,
+        }],
+        journal: Default::default(),
+        save_path: temp.path().join("sample.json"),
+        temp,
+    });
+
+    reader
+}
+
+#[test]
+fn passage_animation_respects_motion_preferences() {
+    use rune::{Env, Runtime};
+    for reduced in [false, true] {
+        let mut reader = sample_reader();
+        reader.book.as_mut().unwrap().ps.push(Passage {
+            text: "A second idea. ".repeat(28),
+            heading: "Abstract".into(),
+            page: 0,
+            blank: false,
+        });
+        let mut rt = Runtime::new(
+            reader,
+            Reader::view,
+            (1100., 790.),
+            Env {
+                scale: 1.,
+                system_dark: false,
+            },
+        );
+        rt.set_system_reduced_motion(reduced);
+        rt.frame(0.);
+        let first = rt.presented("content").unwrap().0;
+        rt.update(|r, tx| {
+            let before = r.reading_position();
+            r.position(1, false);
+            r.transition_reading(before, tx);
+        });
+        for _ in 0..5 {
+            rt.frame(0.016);
+        }
+        let middle = rt.presented("passage-1").unwrap().1;
+        let height = rt.presented("content").unwrap().0[3];
+        for _ in 0..30 {
+            rt.frame(0.016);
+        }
+        let last = rt.presented("content").unwrap().0;
+        assert_eq!(rt.presented("passage-1").unwrap().1, 1.);
+        if reduced {
+            assert_eq!(middle, 1.);
+        } else {
+            assert!(middle > 0. && middle < 1., "opacity {middle}");
+            assert!(
+                first[3] < height && height < last[3],
+                "height {} -> {} -> {}",
+                first[3],
+                height,
+                last[3]
+            );
+        }
+        // A quick reversal must settle on the most recent passage.
+        for index in [0, 1, 0, 1, 0] {
+            rt.update(|r, tx| {
+                let before = r.reading_position();
+                r.position(index, false);
+                r.transition_reading(before, tx);
+            });
+            rt.frame(0.016);
+        }
+        for _ in 0..30 {
+            rt.frame(0.016);
+        }
+        assert_eq!(rt.presented("passage-0").unwrap().1, 1.);
+        assert!(rt.presented("passage-1").is_none());
+        assert_eq!(rt.presented("content").unwrap().0, first);
     }
 }

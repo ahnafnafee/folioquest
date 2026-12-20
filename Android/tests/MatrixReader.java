@@ -43,6 +43,31 @@ public class MatrixReader extends Reader {
             button.performClick();
         });
     }
+    TextView selectedBody(View view){
+        if(view instanceof TextView&&((TextView)view).isTextSelectable())return (TextView)view;
+        if(view instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++){
+                TextView result=selectedBody(group.getChildAt(i));
+                if(result!=null)return result;
+            }
+        }
+        return null;
+    }
+    void checkPassageMotion(){
+        int initial=pos;
+        View nav=find(root,"Next"),viewport=root.getChildAt(1);
+        TextView before=selectedBody(root);
+        android.text.Selection.setSelection((android.text.Spannable)before.getText(),0,1);
+        for(int i=0;i<5;i++){move(1);move(-1);}
+        TextView body=selectedBody(root);
+        boolean motion=android.animation.ValueAnimator.areAnimatorsEnabled();
+        if(nav!=find(root,"Next")||viewport!=root.getChildAt(1)||pos!=initial||body!=before||body.hasSelection()||
+            !passages.get(initial).contentEquals(body.getText())||body.getCustomSelectionActionModeCallback()==null||
+            (motion?body.getAlpha()>=1f:body.getAlpha()!=1f))
+            log.append("MISSING passage motion or selected text after rapid moves\n");
+        else log.append("Rapid passage changes: shell retained, initial alpha="+body.getAlpha()+"\n");
+    }
     void mouse(View view,int action,float x,float wheel,long down){
         MotionEvent.PointerProperties pointer=new MotionEvent.PointerProperties();
         pointer.toolType=MotionEvent.TOOL_TYPE_MOUSE;pointer.id=0;
@@ -128,6 +153,8 @@ public class MatrixReader extends Reader {
                 }
                 if(name.equals("01")){
                     job(()->{size=22;read();});
+                    job(this::checkPassageMotion);
+                    waitUntil(()->selectedBody(root)!=null&&selectedBody(root).getAlpha()==1f);
                     job(()->{
                         prefs.edit().putString("askBase","https://example.invalid/v1").putString("askModel","offline-test").apply();
                         Ask.forSelection(this,"pedaling rhythm").show();

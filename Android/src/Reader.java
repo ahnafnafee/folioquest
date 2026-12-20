@@ -32,6 +32,8 @@ public final class Reader extends Activity {
     Typeface font,readingFont,mono;
     String askKey="", askHost="";
     LinearLayout root;
+    private RunePanel readingPanel;
+    private ActionMode selectionMode;
     TextView header;
     volatile int generation;
     int page, count, pos, size, part=-1;
@@ -73,21 +75,24 @@ public final class Reader extends Activity {
         TextView view=text(label,14,color,true);
         view.setTypeface(mono);
         // Keep page and passage counts intact when a narrow card needs two rows.
-        String[] groups=label.split(" +· +");
-        if(groups.length>1)view.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            int available=r-l-view.getCompoundPaddingLeft()-view.getCompoundPaddingRight();
-            if(available<=0)return;
-            StringBuilder result=new StringBuilder();
-            String row="";
-            for(String group:groups){
-                String candidate=row.isEmpty()?group:row+" · "+group;
-                if(!row.isEmpty()&&Math.ceil(view.getPaint().measureText(candidate))>available){
-                    result.append(row).append('\n');row=group;
-                }else row=candidate;
-            }
-            String next=result.append(row).toString();
-            if(!next.contentEquals(view.getText()))view.setText(next);
-        });
+        if(label.contains(" · ")){
+            view.setTag(label);
+            view.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+                String[] groups=((String)view.getTag()).split(" +· +");
+                int available=r-l-view.getCompoundPaddingLeft()-view.getCompoundPaddingRight();
+                if(available<=0)return;
+                StringBuilder result=new StringBuilder();
+                String row="";
+                for(String group:groups){
+                    String candidate=row.isEmpty()?group:row+" · "+group;
+                    if(!row.isEmpty()&&Math.ceil(view.getPaint().measureText(candidate))>available){
+                        result.append(row).append('\n');row=group;
+                    }else row=candidate;
+                }
+                String next=result.append(row).toString();
+                if(!next.contentEquals(view.getText()))view.setText(next);
+            });
+        }
         return view;
     }
     Button button(String name,int icon,boolean primary,Runnable click){
@@ -158,6 +163,7 @@ public final class Reader extends Activity {
         });
     }
     void start(String state,String label){
+        readingPanel=null;
         generation++;screen=state;root.removeAllViews();
         LinearLayout top=stack(0);top.setOrientation(LinearLayout.HORIZONTAL);
         ImageView icon=new ImageView(this);icon.setImageBitmap(bookIcon);
@@ -223,7 +229,7 @@ public final class Reader extends Activity {
             else if(screen.equals("busy"))returnFromWork();
             else if(screen.equals("guide")||screen.equals("recall"))returnToPassage();
             else if(screen.equals("read")&&source)toggleOriginal();
-            else if(screen.equals("read")&&part>=0){part=-1;read();}
+            else if(screen.equals("read")&&part>=0){part=-1;changePassage();}
             else home();
         });
         Uri u=getIntent().getData();
@@ -698,11 +704,14 @@ public final class Reader extends Activity {
         int explain=View.generateViewId();
         body.setCustomSelectionActionModeCallback(new ActionMode.Callback(){
             @Override public boolean onCreateActionMode(ActionMode mode,Menu menu){
+                selectionMode=mode;
                 menu.add(Menu.NONE,explain,0,"Explain selection").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
                 return true;
             }
             @Override public boolean onPrepareActionMode(ActionMode mode,Menu menu){return false;}
-            @Override public void onDestroyActionMode(ActionMode mode){}
+            @Override public void onDestroyActionMode(ActionMode mode){
+                if(selectionMode==mode)selectionMode=null;
+            }
             @Override public boolean onActionItemClicked(ActionMode mode,MenuItem item){
                 if(item.getItemId()!=explain)return false;
                 int start=body.getSelectionStart(),end=body.getSelectionEnd();
@@ -715,8 +724,17 @@ public final class Reader extends Activity {
             }
         });
     }
+    void clearSelection(TextView body){
+        if(selectionMode!=null)selectionMode.finish();
+        body.clearFocus();
+        if(body.getText() instanceof Spannable)Selection.removeSelection((Spannable)body.getText());
+    }
     void read(){
         start("read","FolioQuest");
+        changePassage();
+        root.addView(new RunePanel(this,RunePanel.NAV,"","","",false,null),FILL,WRAP);
+    }
+    void changePassage(){
         // A scan has no passage index. Keep the user's reading mode for the next text page.
         prefs.edit().putInt(key+"page",page).putInt(key+"count",count).putInt(key+"pos",passages.isEmpty()?-2:pos)
             .putBoolean(key+"source",source).putInt(key+"part",part).apply();
@@ -727,14 +745,19 @@ public final class Reader extends Activity {
         }else{
             progress+=" · "+(part>=0?"Part "+(part+1)+" of "+pieces().length:"Passage "+(pos+1)+" of "+passages.size());
             String ref=Figures.link(passages.get(pos));
-            area().addView(new RunePanel(this,RunePanel.READING,progress,
-                part>=0?pieces()[part]:passages.get(pos),ref==null?"":ref,false,null),FILL,WRAP);
+            String body=part>=0?pieces()[part]:passages.get(pos);
+            if(readingPanel==null){
+                readingPanel=new RunePanel(this,RunePanel.READING,progress,body,ref==null?"":ref,false,null);
+                area().addView(readingPanel,FILL,WRAP);
+            }else{
+                root.getChildAt(1).scrollTo(0,0);
+                readingPanel.changePassage(progress,body,ref==null?"":ref);
+            }
         }
-        root.addView(new RunePanel(this,RunePanel.NAV,"","","",false,null),FILL,WRAP);
     }
     void move(int dir){
-        if(part>=0){part+=dir;if(part<0||part>=pieces().length)part=-1;read();return;}
-        if(!source&&pos+dir>=0&&pos+dir<passages.size()){pos+=dir;read();return;}
+        if(part>=0){part+=dir;if(part<0||part>=pieces().length)part=-1;changePassage();return;}
+        if(!source&&pos+dir>=0&&pos+dir<passages.size()){pos+=dir;changePassage();return;}
         if(page+dir>=0&&page+dir<count)load(page+dir,dir>0?0:Integer.MAX_VALUE);
         else notice(dir>0?"End of paper":"First page");
     }

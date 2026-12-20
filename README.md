@@ -51,7 +51,7 @@ Install the [signed universal APK](https://github.com/ahnafnafee/folioquest/rele
 For development, install JDK 17, rustup and the Android SDK command-line tools. Set `ANDROID_HOME` to the SDK directory. From the repository root in PowerShell, install the SDK components and both Rust targets, then run Gradle.
 
 ```powershell
-& "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.13599879"
+& "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
 rustup toolchain install 1.99.1 --profile minimal --target aarch64-linux-android,x86_64-linux-android
 cd Android
 .\gradlew.bat assembleDebug

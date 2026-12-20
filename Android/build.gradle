@@ -27,7 +27,7 @@ tasks.register('copyIdentity', Copy) {
 tasks.named('preBuild').configure { dependsOn 'copyIdentity' }
 
 // One APK contains both the Pixel and emulator variants of the same Rune host.
-def ndkRevision = "29.0.13599879"
+def ndkRevision = "28.2.13676358"
 def runeRoot = file('rune')
 def cargoOut = file('../target/android-rune')
 def sdk = androidComponents.sdkComponents.sdkDirectory
@@ -38,6 +38,7 @@ def host = os.contains("windows") ? "windows-x86_64" : os.contains("mac") ? "dar
 ['debug','release'].each { profile ->
     def dest = layout.buildDirectory.dir("generated/rune/$profile")
     def compile = tasks.register("compileRune${profile.capitalize()}", Exec) {
+        inputs.property('ndkRevision', ndkRevision)
         inputs.files(fileTree(runeRoot) { include 'src/**','Cargo.toml','Cargo.lock' })
         outputs.files(abis.keySet().collect { triple -> new File(cargoOut, "$triple/$profile/libfolioquest_android.so") })
         workingDir runeRoot

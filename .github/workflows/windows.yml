@@ -124,9 +124,12 @@ jobs:
       - name: Check Android SDK, NDK and reader logic
         run: |
           jar="$ANDROID_HOME/platforms/android-36/android.jar"
-          if [[ ! -f "$jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" || ! -d "$ANDROID_HOME/ndk/29.0.13599879" ]]; then
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;29.0.13599879'
+          if [[ ! -f "$jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" || ! -x "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
           fi
+          for abi in aarch64 x86_64; do
+            test -x "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/${abi}-linux-android35-clang"
+          done
           python3 tests/launcher.py
           mkdir -p build/check
           javac -encoding UTF-8 -d build/check -cp "$jar" src/{Library,Passages,Figures,Model,Palette,RecentPapers,Catalog}.java tests/{Pairing,Passages,Figures,Model,Palette,History,Catalog}Test.java

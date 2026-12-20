@@ -1,6 +1,8 @@
 package app.folioquest.reader;
 
 import android.app.Dialog;
+import android.animation.ValueAnimator;
+import android.view.animation.DecelerateInterpolator;
 import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
@@ -16,10 +18,13 @@ final class RunePanel extends ViewGroup {
     private final Reader reader;
     private final Dialog dialog;
     private final int scene;
-    private final String a,b,c;
+    private String a,b,c;
     private final boolean flag;
     private int[] bounds;
     private EditText link;
+    private TextView passage,counter;
+    private Button guide;
+    private boolean updating;
 
     RunePanel(Reader r,int scene,String a,String b,String c,boolean flag,Dialog dialog){
         super(r);
@@ -78,7 +83,38 @@ final class RunePanel extends ViewGroup {
         });
         return button;
     }
-    private void mount(String key,String value){addView(leaf(key,value));}
+    // Install new content immediately. No delayed text swap can overwrite a
+    // later tap. Only the optional figure action can change the child list.
+    void changePassage(String progress,String body,String ref){
+        boolean fade=!b.equals(body)&&ValueAnimator.areAnimatorsEnabled();
+        passage.animate().cancel();
+        passage.setAlpha(1f);
+        reader.clearSelection(passage);
+        a=progress;b=body;c=ref;
+        if(ref.isEmpty()&&guide!=null){removeView(guide);guide=null;}
+        updating=true;
+        try{compose(0);}finally{updating=false;}
+        requestLayout();
+        if(fade){
+            passage.setAlpha(.38f);
+            passage.animate().alpha(1f).setDuration(150)
+                .setInterpolator(new DecelerateInterpolator()).start();
+        }
+    }
+    private void mount(String key,String value){
+        if(updating){
+            switch(key){
+                case "counter":counter.setTag(value);counter.setText(value);return;
+                case "body":passage.setText(value);return;
+                case "guide":
+                    if(guide==null)addView(leaf(key,value));
+                    else{guide.setText(value);guide.setContentDescription(value);}
+                    return;
+                default:return;
+            }
+        }
+        addView(leaf(key,value));
+    }
     private View leaf(String key,String value){
         Reader r=reader;
         Palette p=r.palette;
@@ -104,13 +140,13 @@ final class RunePanel extends ViewGroup {
             case "library":return action(value,R.drawable.ic_pc,false,r::openLibrary);
             case "disconnect":return action(value,R.drawable.ic_disconnect,false,r::disconnect);
             case "theme":return action(value,R.drawable.ic_palette,false,r::themeMenu);
-            case "counter":return r.metadata(value,p.accent);
+            case "counter":return counter=r.metadata(value,p.accent);
             case "body":case "comparison":
                 view=r.text(value,r.size,p.ink,false);
-                if(key.equals("body"))r.enableSelection(view);
+                if(key.equals("body")){passage=view;r.enableSelection(view);}
                 if(r.readingFont!=null)view.setTypeface(r.readingFont);
                 view.setLineHeight(Math.round(view.getTextSize()*1.6f));return view;
-            case "guide":return action(value,R.drawable.ic_page,false,()->r.guide(c));
+            case "guide":return guide=action(value,R.drawable.ic_page,false,()->r.guide(c));
             case "source-label":return r.metadata(value,p.muted);
             case "source":return r.originalPage(r.page);
             case "back":return navigation(value,-1);
@@ -126,14 +162,17 @@ final class RunePanel extends ViewGroup {
             case "explain":return action(value,0,false,()->new Ask(r).show());
             case "whole":case "parts":
                 return action(value,key.equals("whole")?R.drawable.ic_passage:R.drawable.ic_parts,false,()->{
-                    r.part=r.part<0?0:-1;r.read();
+                    r.part=r.part<0?0:-1;r.changePassage();
                 });
             case "recall":return action(value,R.drawable.ic_brain,false,()->r.recall(false));
             case "page":return action(value,R.drawable.ic_page,false,()->r.toolsMenu(true));
             case "settings":return action(value,R.drawable.ic_text_cursor,false,r::fontMenu);
             case "passage":return action(value,R.drawable.ic_passage,false,r::toggleOriginal);
             case "original":return action(value,R.drawable.ic_page,false,r::toggleOriginal);
-            case "restart":return action(value,R.drawable.ic_reread,false,()->{r.source=false;r.part=-1;r.pos=0;r.read();});
+            case "restart":return action(value,R.drawable.ic_reread,false,()->{
+                boolean original=r.source;r.source=false;r.part=-1;r.pos=0;
+                if(original)r.read();else r.changePassage();
+            });
             case "font-size":return r.metadata(value,p.ink);
             case "larger":return action(value,R.drawable.ic_larger,false,()->r.resizeText(2));
             case "smaller":return action(value,R.drawable.ic_smaller,false,()->r.resizeText(-2));

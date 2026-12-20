@@ -47,7 +47,7 @@ The pairing link contains a bearer credential. Keep it private. The app stores i
 
 ## Build
 
-Use JDK 17, Android SDK platform 36, build tools 36, NDK 29.0.13599879 and rustup. From this folder on Windows, run the following commands.
+Use JDK 17, Android SDK platform 36, build tools 36, NDK 28.2.13676358 and rustup. From this folder on Windows, run the following commands.
 
 ```powershell
 rustup toolchain install 1.99.1 --profile minimal --target aarch64-linux-android,x86_64-linux-android

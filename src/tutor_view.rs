@@ -498,7 +498,11 @@ impl Reader {
                             muted,
                         ));
                     }
-                    b = b.child(self.passage(parts[i], ink).py(8.));
+                    b = b.child(super::changing_text(
+                        cx,
+                        self.passage(parts[i], ink).py(8.),
+                        format!("step-{i}"),
+                    ));
                     let mut actions = row();
                     if i > 0 {
                         actions = actions.child(btn("← Previous step", Less, false))

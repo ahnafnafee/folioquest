@@ -20,7 +20,7 @@ For a desktop walkthrough, open a fixture, advance to a new passage, save the pl
 
 ### Android
 
-Use the [Android setup instructions](README.md#android) to install the SDK, NDK 29.0.13599879 and both Rust targets. Run the host tests from the repository root, then build the debug APK.
+Use the [Android setup instructions](README.md#android) to install the SDK, NDK 28.2.13676358 and both Rust targets. Run the host tests from the repository root, then build the debug APK.
 
 ```powershell
 cargo +1.99.1 test --locked --manifest-path Android/rune/Cargo.toml --target-dir target/android-rune
