@@ -277,6 +277,15 @@ impl Reader {
             }
         }
         changed |= self.phone.poll(cx);
+        #[cfg(windows)]
+        {
+            let active = self.phone.session.as_ref().is_some_and(|s| !s.stopping);
+            self.window_icon.sync_sharing(active);
+            if windows_icon::sharing_tray::take_closed() {
+                self.phone_control(phone::Control::Close, cx);
+                changed = true;
+            }
+        }
         changed |= self.poll_work(cx);
         changed |= self.poll_clock(cx);
         changed |= self.poll_tutor(cx);
@@ -1242,6 +1251,10 @@ fn appearance_reset_preserves_reading_preferences() {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if std::env::args_os().len() == 1 && windows_icon::sharing_tray::restore_existing() {
+        return;
+    }
     rune::run(AppSpec::<Reader> {
         min_size: Some((760., 560.)),
         fonts: &[

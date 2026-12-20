@@ -101,7 +101,16 @@ fn main_window() -> Option<HWND> {
     None
 }
 
+#[path = "sharing_tray.rs"]
+pub mod sharing_tray;
+
 impl WindowIcon {
+    pub fn sync_sharing(&self, active: bool) {
+        if let (Some((hwnd, ..)), Some(icons)) = (self.applied, &self.handles) {
+            sharing_tray::sync(hwnd, icons[0].0, active);
+        }
+    }
+
     pub fn sync(&mut self, theme: usize) {
         let Some(hwnd) = self
             .applied

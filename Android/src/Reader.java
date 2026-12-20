@@ -27,6 +27,7 @@ public final class Reader extends Activity {
     Bitmap bookIcon;
     static final int FILL=-1, WRAP=-2;
     final ExecutorService io=Executors.newSingleThreadExecutor();
+    final PcStatus pcStatus=new PcStatus(this);
     SharedPreferences prefs;
     Typeface font,readingFont,mono;
     String askKey="", askHost="";
@@ -260,7 +261,10 @@ public final class Reader extends Activity {
         else if(u!=null&&"content".equals(u.getScheme()))open(u,null,null);
         else home();
     }
+    @Override protected void onResume(){super.onResume();pcStatus.resume();}
+    @Override protected void onPause(){pcStatus.pause();super.onPause();}
     @Override protected void onDestroy(){
+        pcStatus.close();
         if(contentsDialog!=null)contentsDialog.dismiss();
         generation++;io.shutdownNow();super.onDestroy();
     }
@@ -364,16 +368,20 @@ public final class Reader extends Activity {
         viewport.addView(new RunePanel(this,RunePanel.HOME,id.isEmpty()?"":paperName(id),
             id.isEmpty()?"":position(id),"",prefs.contains("pair"),null),FILL,WRAP);
     }
+    Library paired()throws IOException{
+        return new Library(prefs.getString("pair",""),(getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)!=0);
+    }
     void openLibrary(){
-        if(library!=null)list();else if(prefs.contains("pair"))connect(prefs.getString("pair",""));else pair();
+        if(prefs.contains("pair"))connect(prefs.getString("pair",""));else pair();
     }
     void disconnect(){
         Dialog d=new Dialog(this);LinearLayout panel=stack(18);panel.setBackground(shape(palette.paper,28));
-        panel.addView(text("Disconnect PC?",22,palette.ink,true));
+        panel.addView(text("Forget PC?",22,palette.ink,true));
         panel.addView(text("Offline papers stay on this phone. You’ll need the pairing link to reconnect.",17,palette.muted,false));
-        action(panel,"Keep connection",R.drawable.ic_back,true,d::dismiss);
-        action(panel,"Disconnect",R.drawable.ic_disconnect,false,()->{
-            d.dismiss();prefs.edit().remove("pair").apply();library=null;papers=null;libraryQuery="";home();
+        action(panel,"Keep pairing",R.drawable.ic_back,true,d::dismiss);
+        action(panel,"Forget PC",R.drawable.ic_disconnect,false,()->{
+            d.dismiss();prefs.edit().remove("pair").remove("askPair").remove("askPcProvider")
+                .remove("askPcName").remove("askPcModel").apply();library=null;papers=null;libraryQuery="";home();
         });
         showMenu(d,panel);
     }

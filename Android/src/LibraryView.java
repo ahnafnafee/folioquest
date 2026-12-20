@@ -56,6 +56,16 @@ final class LibraryView {
     LibraryView(Reader reader,Catalog catalog){
         r=reader;palette=r.palette;data=catalog;
         r.start("library","PC library");
+        TextView status=r.text("",15,palette.muted,false);
+        r.pcStatus.watch(status,state->{
+            switch(state){
+                case CHECKING:status.setText("Checking PC…");break;
+                case ONLINE:status.setText("PC online");break;
+                case OFFLINE:status.setText("PC offline · Showing saved titles. Retrying automatically.");break;
+                case REPAIR:status.setText("Pair again from Home to download papers.");break;
+            }
+        });
+        r.root.addView(status,FILL,WRAP);
         EditText search=new EditText(r);search.setSingleLine();search.setHint("Search papers");r.styleField(search);
         search.setText(data.query);search.setSelection(search.length());r.root.addView(search);
         LinearLayout toolbar=row();r.root.addView(toolbar,FILL,WRAP);

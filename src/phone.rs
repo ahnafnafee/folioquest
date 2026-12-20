@@ -465,6 +465,31 @@ fn inline_pairing_lifecycle() {
         .unwrap()
         .parse::<u16>()
         .unwrap();
+    // The very same pairing must work in the tray and after shortcut activation.
+    crate::windows_icon::sharing_tray::exercise_close(|| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let client = reqwest::Client::builder()
+                    .timeout(Duration::from_secs(5))
+                    .no_proxy()
+                    .build()
+                    .unwrap();
+                let health = client
+                    .get(format!("http://127.0.0.1:{port}/health"))
+                    .bearer_auth(token)
+                    .send()
+                    .await
+                    .unwrap()
+                    .json::<serde_json::Value>()
+                    .await
+                    .unwrap();
+                assert_eq!(health, serde_json::json!({"ok": true}));
+            });
+    })
+    .unwrap();
     let base = format!("http://127.0.0.1:{port}/v1");
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async{
         let client=reqwest::Client::builder().timeout(Duration::from_secs(10)).no_proxy().build().unwrap();

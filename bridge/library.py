@@ -344,6 +344,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.authorized():
             return self.reply(401)
+        if self.path == "/health":
+            return self.send_json(200, {"ok": True})
         if self.path == "/v1/providers":
             inference = getattr(self.server, "inference", None)
             if not inference:

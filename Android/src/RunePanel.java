@@ -179,7 +179,14 @@ final class RunePanel extends ViewGroup {
             case "resume":return action(value,R.drawable.ic_resume,true,r::resumePaper);
             case "open":case "start":return action(value,R.drawable.ic_folder,key.equals("start"),r::pickPdf);
             case "recent":return action(value,R.drawable.ic_reread,false,r::recentMenu);
-            case "library":return action(value,R.drawable.ic_pc,false,r::openLibrary);
+            case "library":
+                Button library=action(value,R.drawable.ic_pc,false,r::openLibrary);
+                if(flag)r.pcStatus.watch(library,state->{
+                    String caption=value+" · "+state.label;
+                    library.setText(caption);library.setContentDescription(caption);
+                    library.setOnClickListener(v->{if(state==Library.Status.REPAIR)r.pair();else r.openLibrary();});
+                });
+                return library;
             case "disconnect":return action(value,R.drawable.ic_disconnect,false,r::disconnect);
             case "theme":return action(value,R.drawable.ic_palette,false,r::themeMenu,true);
             case "counter":counter=r.metadata(value,p.accent);r.bindContents(counter);return counter;

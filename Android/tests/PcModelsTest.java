@@ -9,6 +9,7 @@ import org.json.JSONObject;
 public final class PcModelsTest {
     private static Fake connection;
     private static int code=200, checks;
+    private static boolean legacy,timeout;
     private static String response;
     private static final class Fake extends HttpURLConnection {
         final ByteArrayOutputStream body=new ByteArrayOutputStream();
@@ -16,7 +17,11 @@ public final class PcModelsTest {
         public void connect(){}
         public boolean usingProxy(){return false;}
         public void disconnect(){}
-        public int getResponseCode(){return code;}
+        public int getResponseCode()throws IOException{
+            if(timeout)throw new SocketTimeoutException();
+            return legacy&&url.getPath().equals("/health")?404:code;
+        }
+        public InputStream getErrorStream(){return getInputStream();}
         public InputStream getInputStream(){return new ByteArrayInputStream(response.getBytes(StandardCharsets.UTF_8));}
         public OutputStream getOutputStream(){return body;}
     }
@@ -37,6 +42,7 @@ public final class PcModelsTest {
         String link=new BufferedReader(new InputStreamReader(System.in,StandardCharsets.UTF_8)).readLine();
         check(link.startsWith("https://")&&link.contains(".test.opentunnel.xyz#"));
         Library pc=new Library(link,false);
+        check(pc.status()==Library.Status.ONLINE);
         check(pc.list().getJSONObject(0).getString("title").equals("sample"));
         Library.Catalog catalog=pc.providers();
         check(catalog.selectedId.equals("p0")&&catalog.selectedModel.equals("demo"));
@@ -57,6 +63,29 @@ public final class PcModelsTest {
         check(pc.pairingId().equals(new Library(link,false).pairingId()));
         check(!pc.pairingId().equals(new Library(link+"2",false).pairingId()));
         check(!pc.pairingId().equals(new Library(link.replace(".8:",".9:"),false).pairingId()));
+        response="{\"ok\":true}";
+        check(pc.status()==Library.Status.ONLINE);
+        check(connection.getURL().getPath().equals("/health")&&connection.getRequestMethod().equals("GET"));
+        check(connection.getRequestProperty("Authorization").equals("Bearer test-token"));
+        check(!connection.getInstanceFollowRedirects()&&!connection.getUseCaches());
+        check(connection.getConnectTimeout()==4000&&connection.getReadTimeout()==4000);
+        for(String invalid:new String[]{"{}","<html>Disconnected</html>","{\"ok\":false}","{\"ok\":\"true\"}"," ".repeat(1025)+response}){
+            response=invalid;check(pc.status()==Library.Status.OFFLINE);
+        }
+        response="{\"ok\":true}";
+        for(int status:new int[]{301,403,429,502,503}){
+            code=status;check(pc.status()==Library.Status.OFFLINE);
+        }
+        code=401;check(pc.status()==Library.Status.REPAIR);
+        code=200;timeout=true;check(pc.status()==Library.Status.OFFLINE);
+        timeout=false;check(pc.status()==Library.Status.ONLINE);
+        check(new Library(link,false).status()==Library.Status.ONLINE);
+        legacy=true;check(pc.status()==Library.Status.OFFLINE);
+        check(connection.getURL().getPath().equals("/v1/providers"));
+        response="{\"providers\":[]}";check(pc.status()==Library.Status.ONLINE);
+        code=403;check(pc.status()==Library.Status.OFFLINE);
+        response="{\"error\":\"PC explanations are off.\"}";check(pc.status()==Library.Status.ONLINE);
+        legacy=false;code=200;
         response="{\"providers\":[{\"id\":\"a\",\"name\":\"PC\",\"models\":[\"m1\",\"m1\",\"m2\"]}],"
             +"\"selected\":{\"id\":\"a\",\"model\":\"m2\"}}";
         Library.Catalog list=pc.providers();

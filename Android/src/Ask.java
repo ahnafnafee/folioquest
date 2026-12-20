@@ -232,7 +232,10 @@ final class Ask {
             case MODEL:
                 if(!usingPc()&&!r.prefs.contains("pair")){modelFields();break;}
                 heading("Model");
-                if(r.prefs.contains("pair"))row("Use PC models","Load providers from your paired PC.",arrow,this::loadProviders);
+                if(r.prefs.contains("pair")){
+                    showPcStatus();
+                    row("Use PC models","Load providers from your paired PC.",arrow,this::loadProviders);
+                }
                 else line("Pair your PC from the library to use its models again.",16,r.palette.ink,false);
                 row("Set up on phone",model.isEmpty()?"Use an API or Tailscale address.":model,arrow,()->render(PHONE));
                 break;
@@ -261,17 +264,18 @@ final class Ask {
     }
 
     private boolean usingPc(){return !pairing.isEmpty();}
-    private Library paired()throws IOException{
-        return new Library(r.prefs.getString("pair",""),
-            (r.getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0);
+    private void showPcStatus(){
+        TextView state=r.text("",15,r.palette.muted,false);
+        r.pcStatus.watch(state,s->state.setText("PC · "+s.label));
+        body.addView(state);
     }
     private boolean current(String id){
-        try{return !id.isEmpty()&&paired().pairingId().equals(id);}
+        try{return !id.isEmpty()&&r.paired().pairingId().equals(id);}
         catch(IOException e){return false;}
     }
     private void loadProviders(){
         final Library server;
-        try{server=paired();}catch(IOException e){error=e.getMessage();render(MODEL);return;}
+        try{server=r.paired();}catch(IOException e){error=e.getMessage();render(MODEL);return;}
         int token=++generation;
         pending=new FutureTask<>(()->{
             Library.Catalog loaded=null;
@@ -366,7 +370,10 @@ final class Ask {
             heading(TASKS[lesson.task]);
             if(lesson.task==4)line("Can cycling telemetry predict self-reported absorption?",17,r.palette.accent,true);
             boolean ready=usingPc()?current(pairing):!model.isEmpty();
-            if(usingPc()&&ready)line("Ask sends your text and question through your PC to "+pcName+" · "+pcModel+". The provider may process it remotely.",15,r.palette.muted,false);
+            if(usingPc()&&ready){
+                showPcStatus();
+                line("Ask sends your text and question through your PC to "+pcName+" · "+pcModel+". The provider may process it remotely.",15,r.palette.muted,false);
+            }
             else if(usingPc())line("Your PC pairing changed. Choose a model again.",15,r.palette.muted,false);
             else if(model.isEmpty())line("Choose a model before sending any text.",15,r.palette.muted,false);
             else line("Ask sends your text and question to "+model+" at "+base+".",15,r.palette.muted,false);
@@ -410,7 +417,7 @@ final class Ask {
         final Model client;
         final Library server;
         try{
-            server=usingPc()?paired():null;
+            server=usingPc()?r.paired():null;
             if(server!=null&&!server.pairingId().equals(pairing))throw new IOException("Choose a model for this PC.");
             client=server==null?new Model(base,model,base.equals(r.askHost)?r.askKey:""):null;
         }

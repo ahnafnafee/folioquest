@@ -33,6 +33,13 @@ class BridgeTest(unittest.TestCase):
         self.addCleanup(self.s.server_close)
         self.addCleanup(self.s.shutdown)
 
+    def test_health_is_authenticated_and_does_not_scan_library(self):
+        with patch.object(lib, "papers", side_effect=AssertionError):
+            self.assertEqual(self.fetch("/health", False)[0], 401)
+            status, body = self.fetch("/health")
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body), {"ok": True})
+
     def fetch(self, path="/v1/papers", good=True, method="GET"):
         c = http.client.HTTPConnection(*self.s.server_address, timeout=5)
         try:

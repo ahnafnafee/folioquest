@@ -78,7 +78,7 @@ impl Reader {
                     );
                 }
                 body=body.child(details.child(instructions))
-                    .child(text(if phone.copied{"Private link copied. Paste it into PC library on your phone."}else{"Anyone with the link can download these PDFs until you stop sharing or quit FolioQuest."},14.,ink).fill(rgb(soft)).radius(12.).padding(10.))
+                    .child(text(if phone.copied{"Private link copied. Paste it into PC library on your phone."}else{"Anyone with the link can download these PDFs. Closing the window keeps sharing active in the system tray."},14.,ink).fill(rgb(soft)).radius(12.).padding(10.))
                     .child(row().justify_between().child(button("Copy pairing link",Control::Copy,false)).child(button("Stop sharing",Control::Stop,false)));
             } else {
                 body = body
@@ -92,7 +92,7 @@ impl Reader {
             }
         } else {
             body=body.child(text("Share this folder via OpenTunnel?",20.,ink))
-                .child(text("Anyone with the private link or QR code can browse and download PDFs from this folder. Sharing stops when you quit FolioQuest.",16.,muted));
+                .child(text("Anyone with the private link or QR code can browse and download PDFs from this folder. Closing the window keeps sharing active in the system tray. Choose Stop sharing to disconnect.",16.,muted));
             body = body.child(row().child(button(
                 if phone.allow_models {
                     "PC models on"

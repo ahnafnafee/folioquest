@@ -34,7 +34,7 @@ fn home(title: &str, progress: &str, paired: bool, d: f32) -> El {
     }
     stack = stack.child(label("library", "PC library"));
     if paired {
-        stack = stack.child(label("disconnect", "Disconnect PC"));
+        stack = stack.child(label("disconnect", "Forget PC"));
     }
     col()
         .w_full()

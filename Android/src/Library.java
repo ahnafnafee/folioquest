@@ -40,16 +40,51 @@ final class Library {
         }catch(NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
     }
 
-    private void request(String path, OutputStream out, int limit, byte[] body) throws IOException {
-        boolean ai=path.equals("/v1/providers")||path.equals("/v1/explain");
+    private HttpURLConnection open(String path,int connect,int read)throws IOException{
         if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
         HttpURLConnection c=(HttpURLConnection)new URL(destination()+path).openConnection(Proxy.NO_PROXY);
+        c.setInstanceFollowRedirects(false);
+        c.setConnectTimeout(connect);
+        c.setReadTimeout(read);
+        c.setUseCaches(false);
+        c.setRequestProperty("Authorization","Bearer "+token);
+        return c;
+    }
+    enum Status {
+        CHECKING("Checking…"), ONLINE("Online"), OFFLINE("Offline"), REPAIR("Pair again");
+        final String label;
+        Status(String label){this.label=label;}
+    }
+    Status status(){
+        try{
+            for(String path:new String[]{"/health","/v1/providers"}){
+                boolean legacy=path.equals("/v1/providers");
+                HttpURLConnection c=open(path,4000,4000);
+                try{
+                    int code=c.getResponseCode();
+                    if(code==401)return Status.REPAIR;
+                    // Old bridges have no heartbeat. Avoid enumerating the entire PDF folder.
+                    if(!legacy&&code==404)continue;
+                    if(code!=200&&!(legacy&&code==403))return Status.OFFLINE;
+                    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                    try(InputStream in=code==200?c.getInputStream():c.getErrorStream()){
+                        if(in==null)return Status.OFFLINE;
+                        copy(in,bytes,legacy?4000000:1024);
+                    }
+                    JSONObject data=new JSONObject(bytes.toString(StandardCharsets.UTF_8.name()));
+                    boolean valid=legacy
+                        ? code==403?"PC explanations are off.".equals(data.opt("error")):data.optJSONArray("providers")!=null
+                        : Boolean.TRUE.equals(data.opt("ok"));
+                    return valid?Status.ONLINE:Status.OFFLINE;
+                }finally{c.disconnect();}
+            }
+        }catch(IOException|JSONException ignored){}
+        return Status.OFFLINE;
+    }
+    private void request(String path, OutputStream out, int limit, byte[] body) throws IOException {
+        boolean ai=path.equals("/v1/providers")||path.equals("/v1/explain");
+        HttpURLConnection c=open(path,7000,body==null?25000:170000);
         try {
-            c.setInstanceFollowRedirects(false);
-            c.setConnectTimeout(7000);
-            c.setReadTimeout(body==null?25000:170000);
-            c.setUseCaches(false);
-            c.setRequestProperty("Authorization","Bearer "+token);
             if(body!=null){
                 c.setRequestMethod("POST");
                 c.setRequestProperty("Content-Type","application/json");
