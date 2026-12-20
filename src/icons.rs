@@ -31,6 +31,7 @@ symbols![
     "file-text",
     "folder-open",
     "history",
+    "house",
     "image",
     "layers",
     "lightbulb",

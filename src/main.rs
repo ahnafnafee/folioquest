@@ -51,6 +51,7 @@ enum Panel {
 enum Action {
     Tutor(tutor::Command),
     ResumeOrigin,
+    Home,
     Browse(usize),
     Folder,
     Library,
@@ -212,16 +213,20 @@ impl Reader {
             let _ = child.wait();
         }
     }
-    fn persist(&mut self) {
+    fn persist(&mut self) -> bool {
         let doc = self
             .book
             .as_mut()
             .map(|b| b.save_place(&mut self.s, self.zoom, self.return_at));
         let prefs = system::store(&system::home().join("preferences.json"), &self.s);
         if matches!(doc, Some(Err(_))) {
-            self.status = "Unable to save progress. Check your local app data folder.".into()
+            self.status = "Unable to save progress. Check your local app data folder.".into();
+            false
         } else if prefs.is_err() {
-            self.status = "Could not save recent papers or preferences.".into()
+            self.status = "Could not save recent papers or preferences.".into();
+            false
+        } else {
+            true
         }
     }
     fn task(
@@ -288,6 +293,10 @@ impl Reader {
         }
     }
     fn open(&mut self, path: PathBuf, pass: String, cx: &mut Context<Self>) {
+        if self.book.is_some() && !self.persist() {
+            cx.notify();
+            return;
+        }
         self.tutor.reset();
         self.pending = Some(path.clone());
         self.stop();
@@ -503,6 +512,21 @@ impl Reader {
                 if self.panel == Panel::Recall {
                     self.edit = std::mem::take(&mut self.recall_draft);
                 }
+            }
+            Home => {
+                // Keep the reader available if its journal cannot be saved.
+                if self.persist() {
+                    self.change(Panel::Read, cx);
+                    self.book = None;
+                    self.pending = None;
+                    self.preview = None;
+                    self.return_at = None;
+                    self.passage_selection = Default::default();
+                    self.diagram_cache = Default::default();
+                    self.offset = 0;
+                }
+                cx.notify();
+                return;
             }
             Browse(offset) => self.offset = offset,
             Library => {
@@ -924,6 +948,8 @@ impl Reader {
             {
                 return;
             }
+            "home" if k.modifiers.control && self.book.is_some()
+                && matches!(self.panel, Panel::Read | Panel::More) => Action::Home,
             "o" if k.modifiers.control => Action::Open,
             _ if self.book.is_none() => return,
             _ if !reading_shortcut(self.panel, &k.key) => return,
@@ -1078,7 +1104,7 @@ fn main() {
                             let path = PathBuf::from(path);
                             if path.is_dir() {
                                 reader.library(path, cx);
-                                reader.persist()
+                                reader.persist();
                             } else {
                                 reader.open(path, String::new(), cx)
                             }

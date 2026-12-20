@@ -236,6 +236,7 @@ fn command_icon(action: &Cmd) -> Option<&'static str> {
         Cmd::Pin => "pin",
         Cmd::Ocr(_) => "scan-text",
         Cmd::Library => "book-open",
+        Cmd::Home => "house",
         Cmd::Open | Cmd::Folder => "folder-open",
         _ => return None,
     })
@@ -994,10 +995,13 @@ impl Reader {
             if let Some(start) = abstract_start(&b.ps).filter(|&start| start != i) {
                 paper = paper.child(entry("Go to abstract", Jump(start)));
             }
-            let library = group("Library")
-                .child(entry("Open PDF", Open))
-                .child(entry("Browse papers", Library))
-                .child(entry("Recent", Show(Panel::Recent)));
+            if !stacked {
+                body = body.child(
+                    row()
+                        .child(self.btn(cx, "Home", Home, false))
+                        .child(self.btn(cx, "Open PDF   Ctrl+O", Open, true)),
+                );
+            }
             for (title, detail, options) in [
                 (
                     "Reading",
@@ -1009,7 +1013,6 @@ impl Reader {
                     reading,
                 ),
                 ("Paper", "Save place, pages, search, notes, export", paper),
-                ("Library", "Open or switch papers", library),
             ] {
                 if self.section.is_none() || self.section == Some(title) {
                     body = body.child(self.section_button(cx, title, detail));
@@ -1018,7 +1021,12 @@ impl Reader {
                     }
                 }
             }
-            return body.child(entry("Customize", Show(Panel::Settings)));
+            return body.child(
+                row()
+                    .child(self.btn(cx, "Library", Library, false))
+                    .child(self.btn(cx, "Recent", Show(Panel::Recent), false))
+                    .child(self.btn(cx, "Customize", Show(Panel::Settings), false)),
+            );
         }
         if matches!(
             self.panel,
@@ -1209,9 +1217,16 @@ impl Render for Reader {
                     .mr_2(),
             );
         let side = px(160.);
-        let mut head = row()
-            .px_3()
-            .child(brand.when(self.book.is_some(), |d| d.w(side).flex_nowrap()));
+        let brand = brand.when(self.book.is_some(), |d| d.w(side).flex_nowrap());
+        let mut head = row().px_3().child(brand.id("home-link").when(
+            self.book.is_some() && matches!(self.panel, Panel::Read | Panel::More),
+            |d| {
+                d.cursor_pointer()
+                    .rounded(px(12.))
+                    .hover(move |d| d.bg(rgb(soft)))
+                    .on_click(cx.listener(|r, _, _, cx| r.action(Home, cx)))
+            },
+        ));
         let mut foot = row();
         let mut progress = 0.;
         if let Some(b) = &self.book {

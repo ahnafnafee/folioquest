@@ -12,7 +12,9 @@ The app drawer and Recents use the selected book icon. Android launchers control
 
 When a passage mentions a numbered figure or table, tap **View Figure** or **View Table**. The reader looks for a nearby matching caption in the PDF, displays its original page and shows a passage mentioning the same number when available. Tap the page to zoom and drag to pan. **Return to passage** restores your place. Caption detection uses extracted text and may miss unusual layouts or scans. This works offline.
 
-Choose **Open a PDF** to browse Files, or choose FolioQuest when opening a PDF in another app. Back and Next move through the paper. **More → Break it down** shows one phrase at a time. **More → Page and paper** shows the original page, starts the page over or lets you choose another paper. Android Back leaves a phrase, original page, recall or figure before leaving the reader. Resume remembers the current phrase or original-page mode. Pages with no extractable text open in the original view.
+Choose **Open a PDF** to browse Files, or choose FolioQuest when opening a PDF in another app. While reading, use **More → Open PDF** to switch documents or **More → Home** to see recent papers. Canceling the picker returns to the same spot. Resume remembers the current phrase or original-page mode.
+
+Back and Next move through the paper. **More → Break it down** shows one phrase at a time. **More → Page and paper** shows the original page or starts the page over. Android Back leaves a phrase, original page, recall or figure before leaving the reader. Pages with no extractable text open in the original view.
 
 **More → Reading settings** adjusts passage text from 16 to 36 sp. Choose a local TTF or OTF file such as Verdana up to 16 MiB. The app keeps a private copy until you replace it or switch back to Google Sans.
 

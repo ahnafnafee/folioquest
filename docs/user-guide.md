@@ -10,7 +10,9 @@ FolioQuest presents a research paper one passage at a time. The Windows reader u
 
 ## Focus mode
 
-Choose Library and select a folder of PDFs. With a paper open, use **More** or **M** and choose **Library → Browse papers**. Type part of a filename, then press Enter to open the first result shown. The library lists PDFs directly in the folder, 40 at a time. You can also drop a folder on the executable.
+On Windows and Android, choose **More → Home** to leave a paper at your saved position, or **More → Open PDF** to choose another file. Canceling the picker keeps the current paper open. On Windows, you can also click the FolioQuest logo or press **Ctrl+Home** to go home. **Ctrl+O** opens the file picker.
+
+On Windows, choose **Library** on Home or **More → Library** while reading and select a folder of PDFs. Type part of a filename, then press Enter to open the first result shown. The library lists PDFs directly in the folder, 40 at a time. You can also drop a folder on the executable.
 
 Focus is the default for new installations. New papers start at the first passage after a recognized abstract heading. Existing papers resume at the saved passage. Open **More → Paper → Pages** for a short list of previews. The current page is marked. Choose a preview or move through earlier and later pages. To jump directly to page 12, press **Ctrl+F** and enter `#12`.
 

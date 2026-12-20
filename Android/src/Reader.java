@@ -327,6 +327,10 @@ public final class Reader extends Activity {
         params.topMargin=dp(8);
         group.addView(item,params);
     }
+    void pickPdf(){
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"),1);
+    }
     void home(){
         start("home","FolioQuest");
         LinearLayout viewport=area();
@@ -361,8 +365,7 @@ public final class Reader extends Activity {
             heading.setAccessibilityHeading(true);
             box.addView(heading);
         }
-        homeAction(box,"Open a PDF",R.drawable.ic_folder,!recent,()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"),1));
+        homeAction(box,"Open a PDF",R.drawable.ic_folder,!recent,this::pickPdf);
         if(recent)homeAction(box,"Recent papers",R.drawable.ic_reread,false,this::recentMenu);
         homeAction(box,"PC library",R.drawable.ic_pc,false,()->{
             if(library!=null)list();else if(prefs.contains("pair"))connect(prefs.getString("pair",""));else pair();
@@ -867,6 +870,28 @@ public final class Reader extends Activity {
     void more(){
         toolsMenu(false);
     }
+    private int menuWidth(){
+        return Math.min(dp(390),getResources().getDisplayMetrics().widthPixels-dp(32));
+    }
+    private void paperShortcuts(Dialog dialog,LinearLayout menu){
+        Runnable goHome=()->{dialog.dismiss();home();};
+        Runnable open=()->{dialog.dismiss();pickPdf();};
+        Button house=button("Home",R.drawable.ic_house,false,goHome);
+        Button pdf=button("Open PDF",R.drawable.ic_folder,false,open);
+        house.measure(0,0);pdf.measure(0,0);
+        int width=menuWidth()-menu.getPaddingLeft()-menu.getPaddingRight();
+        if(2*Math.max(house.getMeasuredWidth(),pdf.getMeasuredWidth())+dp(8)>width){
+            action(menu,"Home",R.drawable.ic_house,false,goHome);
+            action(menu,"Open PDF",R.drawable.ic_folder,false,open);
+            return;
+        }
+        LinearLayout row=stack(0);row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0,dp(10),0,0);
+        row.addView(house,new LinearLayout.LayoutParams(0,WRAP,1));
+        row.addView(new Space(this),dp(8),1);
+        row.addView(pdf,new LinearLayout.LayoutParams(0,WRAP,1));
+        menu.addView(row,FILL,WRAP);
+    }
     void toolsMenu(boolean pageTools){
         Dialog dialog=new Dialog(this);
         LinearLayout menu=stack(18);menu.setBackground(shape(palette.paper,28));
@@ -874,6 +899,7 @@ public final class Reader extends Activity {
         menu.addView(text(pageTools?"Page and paper":"Reading tools",23,palette.accent,true));
         TextView name=text(title,16,palette.muted,false);
         name.setMaxLines(2);name.setEllipsize(TextUtils.TruncateAt.END);menu.addView(name);
+        if(!pageTools)paperShortcuts(dialog,menu);
         if(prose&&!pageTools){
             action(menu,"Explain",0,false,()->{dialog.dismiss();new Ask(this).show();});
             action(menu,part>=0?"Full passage":"Break it down",part>=0?R.drawable.ic_passage:R.drawable.ic_parts,false,()->{dialog.dismiss();part=part<0?0:-1;read();});
@@ -886,7 +912,6 @@ public final class Reader extends Activity {
                 action(menu,"Reread page",R.drawable.ic_reread,false,()->{dialog.dismiss();source=false;part=-1;pos=0;read();});
             }
             if(!prose)action(menu,"Theme",R.drawable.ic_palette,false,()->{dialog.dismiss();themeMenu();});
-            action(menu,"Choose another paper",R.drawable.ic_folder,false,()->{dialog.dismiss();home();});
             if(pageTools)dialog.setOnCancelListener(d->more());
         }
         showMenu(dialog,menu);
@@ -895,6 +920,6 @@ public final class Reader extends Activity {
         ScrollView scroll=new ScrollView(this);scroll.addView(menu);
         dialog.setContentView(scroll);dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         alignActions(scroll);
-        dialog.show();dialog.getWindow().setLayout(Math.min(dp(390),getResources().getDisplayMetrics().widthPixels-dp(32)),WRAP);
+        dialog.show();dialog.getWindow().setLayout(menuWidth(),WRAP);
     }
 }
