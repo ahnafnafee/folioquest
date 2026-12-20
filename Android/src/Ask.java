@@ -96,7 +96,7 @@ final class Ask {
         else dialog.dismiss();
     }
     private void line(String value,int size,int color,boolean bold){
-        body.addView(r.text(value,size,color,bold));
+        body.addView(new MathProse(r,value,size,color,bold));
     }
     private void heading(String value){
         TextView title=r.text(value,23,r.palette.ink,true);
@@ -104,7 +104,7 @@ final class Ask {
         body.addView(title);
     }
     private void prose(String value){
-        TextView v=r.text(value,r.size,r.palette.ink,false);
+        TextView v=new MathProse(r,value,r.size,r.palette.ink,false);
         v.setTextIsSelectable(true);
         v.setLineHeight(Math.round(v.getTextSize()*1.5f));
         body.addView(v);
@@ -127,7 +127,7 @@ final class Ask {
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setBackground(r.shape(icon==R.drawable.ic_check?r.palette.tint:r.palette.soft,16));
         LinearLayout labels=r.stack(0);
-        labels.addView(r.text(name,17,r.palette.ink,true));
+        labels.addView(new MathProse(r,name,17,r.palette.ink,true));
         if(!detail.isEmpty())labels.addView(r.text(detail,15,r.palette.muted,false));
         box.addView(labels,new LinearLayout.LayoutParams(0,WRAP,1));
         if(icon!=0){

@@ -411,6 +411,37 @@ pub extern "system" fn Java_app_folioquest_reader_RunePanel_render(
     }
 }
 
+// Return straight-alpha ARGB for Bitmap.setPixels, or null so the
+// Android span can retain the original source on unsupported input.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_folioquest_reader_MathText_renderMath(
+    mut env: JNIEnv,
+    _class: jni::objects::JClass,
+    latex: JString,
+    size: i32,
+    ink: i32,
+) -> jni::sys::jintArray {
+    let render = || -> Option<jni::sys::jintArray> {
+        let source: String = env.get_string(&latex).ok()?.into();
+        let formula = folioquest_math::render(&source, size as u32, ink as u32)?;
+        let mut data = Vec::with_capacity(2 + formula.rgba.len() / 4);
+        data.extend([formula.width as i32, formula.height as i32]);
+        data.extend(
+            formula
+                .rgba
+                .chunks_exact(4)
+                .map(|p| i32::from_be_bytes([p[3], p[0], p[1], p[2]])),
+        );
+        let out = env.new_int_array(data.len() as i32).ok()?;
+        env.set_int_array_region(&out, 0, &data).ok()?;
+        Some(out.into_raw())
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(render))
+        .ok()
+        .flatten()
+        .unwrap_or(std::ptr::null_mut())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -83,6 +83,7 @@ To use Windows providers, turn on **Allow PC models** before **Start sharing**. 
 ## ✨ Features
 
 - [Focus mode](docs/user-guide.md#focus-mode) keeps one passage in view. Recall stays optional.
+- **Equations** render offline in passages and explanations. Use `\(x_i^2\)` for inline math or `\[\frac{x\cdot y}{\|x\|\|y\|}\]` for a separate equation. Windows offers **Select LaTeX** for the source. On Android, tap an equation in a passage to enlarge it. PDFs often store positioned glyphs without LaTeX source. Use the original page to check those formulas.
 - [Explain selection](docs/user-guide.md#explain-selection) lets you highlight just the words you want help with and add a question.
 - [Resume a paper](docs/user-guide.md#resume-a-paper) from your local history without changing the original PDF.
 - [Explanations](docs/user-guide.md#optional-explanations) can start with one sentence or use earlier passages or the entire paper. Choose a model and review the context before sending.

@@ -39,6 +39,7 @@ def host = os.contains("windows") ? "windows-x86_64" : os.contains("mac") ? "dar
     def dest = layout.buildDirectory.dir("generated/rune/$profile")
     def compile = tasks.register("compileRune${profile.capitalize()}", Exec) {
         inputs.property('ndkRevision', ndkRevision)
+        inputs.files(fileTree('../math') { include 'src/**','Cargo.toml' })
         inputs.files(fileTree(runeRoot) { include 'src/**','Cargo.toml','Cargo.lock' })
         outputs.files(abis.keySet().collect { triple -> new File(cargoOut, "$triple/$profile/libfolioquest_android.so") })
         workingDir runeRoot

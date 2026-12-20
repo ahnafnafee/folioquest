@@ -1,0 +1,12 @@
+[package]
+name = "folioquest-math"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ratex-parser = { version = "0.1.16", default-features = false }
+ratex-layout = { version = "0.1.16", default-features = false }
+ratex-render = { version = "0.1.16", default-features = false, features = ["embed-fonts"] }
+ratex-types = "0.1.16"
+png = "0.17"

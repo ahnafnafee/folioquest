@@ -69,9 +69,10 @@ Run the offline pairing and passage checks in PowerShell from this folder.
 
 ```powershell
 $sdkJar = "$env:ANDROID_HOME/platforms/android-36/android.jar"
-& "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 -d build/check -cp $sdkJar src/Library.java src/Passages.java src/Figures.java src/Model.java src/PageQuality.java tests/PairingTest.java tests/PassagesTest.java tests/FiguresTest.java tests/ModelTest.java
+& "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 -d build/check -cp $sdkJar src/Library.java src/Passages.java src/Figures.java src/Model.java src/PageQuality.java src/MathText.java tests/MathTextTest.java tests/PairingTest.java tests/PassagesTest.java tests/FiguresTest.java tests/ModelTest.java
 & "$env:JAVA_HOME/bin/java.exe" -cp "build/check;$sdkJar" app.folioquest.reader.PairingTest
 & "$env:JAVA_HOME/bin/java.exe" -cp "build/check;$sdkJar" app.folioquest.reader.PassagesTest
+& "$env:JAVA_HOME/bin/java.exe" -cp "build/check;$sdkJar" app.folioquest.reader.MathTextTest
 & "$env:JAVA_HOME/bin/java.exe" -cp "build/check;$sdkJar" app.folioquest.reader.FiguresTest
 & "$env:JAVA_HOME/bin/java.exe" -cp "build/check;$sdkJar" app.folioquest.reader.ModelTest
 & "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 -d build/check src/Palette.java tests/PaletteTest.java
@@ -83,3 +84,7 @@ $sdkJar = "$env:ANDROID_HOME/platforms/android-36/android.jar"
 With the eight synthetic PDFs under target/papers, a running test emulator, cached Gradle dependencies, agent-device, adb and Python with Pillow, run `python Android/tests/matrix.py emulator-5554` from the repository root. This creates a separate test application ID, opens the fixtures in the native reader and saves scaled view captures under Android/build/matrix. Inspect contact.png and interactions.png alongside log.txt. Page and passage indices in the log start at zero.
 
 The reader shows the original page when it detects a persistent center gutter between two text blocks. This heuristic can miss irregular columns. Use More to check the original whenever the extracted order looks wrong. Tap the original page to open a full-screen viewer. Pinch or use the zoom buttons, then drag to pan. With a mouse, scroll the wheel to zoom around the pointer and drag with the primary button to pan. Fit restores the full page. Close or use Android Back to return to the same position.
+
+## Equations
+
+LaTeX in passages and explanations renders offline. Supported delimiters are `$...$`, `$$...$$`, `\(...\)` and `\[...\]`. Tap a formula in selectable text to enlarge it, then swipe across a wide formula. Selecting and copying text preserves its LaTeX. Unsupported expressions remain as text. A PDF text layer may contain only printed symbols, so open the original page to check the typeset equation.

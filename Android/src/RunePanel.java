@@ -22,7 +22,8 @@ final class RunePanel extends ViewGroup {
     private final boolean flag;
     private int[] bounds;
     private EditText link;
-    private TextView passage,counter;
+    private MathProse passage;
+    private TextView counter;
     private Button guide;
     private boolean updating;
 
@@ -146,7 +147,7 @@ final class RunePanel extends ViewGroup {
         if(updating){
             switch(key){
                 case "counter":counter.setTag(value);counter.setText(value);return;
-                case "body":passage.setText(value);return;
+                case "body":passage.bind(value);return;
                 case "guide":
                     if(guide==null)addView(leaf(key,value));
                     else{guide.setText(value);guide.setContentDescription(value);}
@@ -183,8 +184,8 @@ final class RunePanel extends ViewGroup {
             case "theme":return action(value,R.drawable.ic_palette,false,r::themeMenu,true);
             case "counter":counter=r.metadata(value,p.accent);r.bindContents(counter);return counter;
             case "body":case "comparison":
-                view=r.text(value,r.size,p.ink,false);
-                if(key.equals("body")){passage=view;r.enableSelection(view);}
+                view=new MathProse(r,value,r.size,p.ink,false);
+                if(key.equals("body")){passage=(MathProse)view;r.enableSelection(view);}
                 if(r.readingFont!=null)view.setTypeface(r.readingFont);
                 view.setLineHeight(Math.round(view.getTextSize()*1.6f));return view;
             case "guide":return guide=action(value,R.drawable.ic_page,false,()->{

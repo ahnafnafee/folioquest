@@ -616,7 +616,13 @@ impl Reader {
             .child(self.passage(&sample, ink))
     }
     fn passage(&self, t: &str, ink: u32) -> El {
+        self.passage_at_width(t, ink, 320.)
+    }
+    fn passage_at_width(&self, t: &str, ink: u32, width: f32) -> El {
         let n = self.s.size as f32;
+        if let Some(math) = self.typeset(t, ink, n, width) {
+            return math;
+        }
         text(t, n, ink).min_w(0.).font(
             TextStyle::new(n, 400.)
                 .family(rune::Family::Named(FONTS[self.s.font]))
@@ -1083,7 +1089,7 @@ impl Reader {
  let explain=||if selecting{self.btn(cx,"Explain selection   E",Tutor(crate::tutor::Command::Selection),false)}else{self.btn(cx,"Explain   E",Tutor(crate::tutor::Command::Open),false)};
  let label_only=b.diagram().is_some_and(|d| d.caption.starts_with(p.text.trim()) && p.text.trim().len()<=d.label.len()+2);
  if self.s.mode==3{
- if !label_only{body=body.child(self.selectable_passage(cx).w(width).py(12.));}
+ if !label_only{body=body.child(self.selectable_passage(cx, width).w(width).py(12.));}
  if b.diagram().is_some(){if selecting{body=body.child(row().justify_center().child(explain()))}return body.child(self.diagram_view(cx,width,false))}
  let action = explain();
  return body.child(row().w(width).justify_center().child(action))
@@ -1099,7 +1105,7 @@ impl Reader {
  .child(text(&b.ps[prev].text,previous_size,muted)
  .font(TextStyle::new(previous_size,400.).family(rune::Family::Named(FONTS[self.s.font])).lh(previous_size*self.s.space as f32/10.)));
  }}
- if !label_only{body=body.child(rune::row().h(2.).fill(rgb(soft))).child(self.selectable_passage(cx).border_sides([0.,0.,0.,4.],rgb(accent)).pl(16.));}
+ if !label_only{body=body.child(rune::row().h(2.).fill(rgb(soft))).child(self.selectable_passage(cx, width).border_sides([0.,0.,0.,4.],rgb(accent)).pl(16.));}
  if b.diagram().is_some(){body=body.child(self.diagram_view(cx,width,false))}
  if let Some(note)=j.notes.get(&i){body=body.child(text(format!("My note   ·   {note}"),16.,ink).fill(rgb(soft)).padding(12.).radius(10.))}
  if self.s.mode!=1||selecting{

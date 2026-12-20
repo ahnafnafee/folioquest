@@ -13,6 +13,7 @@ const PASSAGE: &str = "passage-text";
 pub(crate) struct PassageSelection {
     range: Range<usize>,
     pub(crate) dragging: bool,
+    raw_math: bool,
 }
 
 impl PassageSelection {
@@ -53,10 +54,39 @@ impl Reader {
         true
     }
 
-    pub(crate) fn selectable_passage(&self, cx: &Cx<Self>) -> El {
+    pub(crate) fn selectable_passage(&self, cx: &Cx<Self>, width: f32) -> El {
         let Some(book) = &self.book else { return col() };
         let p = book.current();
         let size = self.s.size as f32;
+        let formula = self.typeset(&p.text, PALETTES[self.s.theme].3, size, width);
+        let toggle = || {
+            rune::row().justify_center().child(
+                rune::text(if self.passage_selection.raw_math {
+                    "Show equation"
+                } else {
+                    "Select LaTeX"
+                })
+                .color(Color::srgb(PALETTES[self.s.theme].5))
+                .padding(10.)
+                .cursor(rune::Cursor::Pointer)
+                .on_press(|r: &mut Reader, tx: &mut Tx| {
+                    tx.clear_text_selection();
+                    r.passage_selection = PassageSelection {
+                        raw_math: !r.passage_selection.raw_math,
+                        ..Default::default()
+                    };
+                }),
+            )
+        };
+        if !self.passage_selection.raw_math
+            && let Some(math) = formula
+        {
+            return col()
+                .key("typeset-passage")
+                .w_full()
+                .child(math)
+                .child(toggle());
+        }
         let style = TextStyle::new(size, 400.).lh(size * self.s.space as f32 / 10.);
         let passage = text(p.text.clone())
             .key(PASSAGE)
@@ -79,9 +109,15 @@ impl Reader {
                 s.passage_selection = PassageSelection {
                     range,
                     dragging: change.dragging(),
+                    raw_math: s.passage_selection.raw_math,
                 };
             })
             .child(passage);
+        let group = if formula.is_some() {
+            group.child(toggle())
+        } else {
+            group
+        };
         crate::view::changing_text(cx, group, format!("passage-{}", book.journal.at))
     }
 }
@@ -89,6 +125,40 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn math_and_source_fit_reader_themes() {
+        use rune::{Env, Runtime};
+        for width in [760., 1100.] {
+            let mut r = crate::sample_reader();
+            r.panel = crate::Panel::Read;
+            r.book.as_mut().unwrap().ps[0].text=r"Direction uses $\frac{x\cdot y}{\|x\|\|y\|}$, even when the vectors differ in length.".into();
+            let mut rt = Runtime::new(
+                r,
+                Reader::view,
+                (width, 760.),
+                Env {
+                    scale: 1.5,
+                    system_dark: false,
+                },
+            );
+            for theme in 0..PALETTES.len() {
+                for raw in [false, true] {
+                    rt.update(|r, _| {
+                        r.s.theme = theme;
+                        r.passage_selection.raw_math = raw;
+                    });
+                    rt.frame(1. / 60.);
+                    let key = if raw { PASSAGE } else { "typeset-passage" };
+                    let [x, _, w, h] = rt.presented(key).unwrap().0;
+                    assert!(
+                        x >= 0. && w > 0. && x + w <= width + 1. && h > 0. && h < 480.,
+                        "{theme} {key}: {x} {w} {h}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn selects_unicode_in_either_direction_without_trimming() {
         // Rune returns the same document-order byte range for either drag direction.

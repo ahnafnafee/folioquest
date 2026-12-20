@@ -7,6 +7,7 @@ mod field;
 mod history;
 mod icons;
 mod library;
+mod math_view;
 mod model;
 mod pdf;
 mod phone;

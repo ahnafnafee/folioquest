@@ -328,12 +328,14 @@ impl Reader {
                 excerpt(&quote, 105)
             };
             b = b.child(
-                text(format!("“{snippet}”"), 16., muted)
-                    .font(
-                        TextStyle::new(16., 400.)
-                            .family(rune::Family::Named(FONTS[self.s.font]))
-                            .lh(24.),
-                    )
+                self.typeset(&snippet, muted, 16., width - 12.)
+                    .unwrap_or_else(|| {
+                        text(format!("“{snippet}”"), 16., muted).font(
+                            TextStyle::new(16., 400.)
+                                .family(rune::Family::Named(FONTS[self.s.font]))
+                                .lh(24.),
+                        )
+                    })
                     .pl(12.)
                     .border_sides([0., 0., 0., 2.], rgb(accent)),
             );
@@ -419,7 +421,7 @@ impl Reader {
             if parts.len() == 5 {
                 b = b
                     .child(heading("Quick check"))
-                    .child(self.passage(parts[0], ink));
+                    .child(self.passage_at_width(parts[0], ink, width));
                 for i in 1..=3 {
                     b = b.child(btn(
                         &format!(
@@ -446,7 +448,7 @@ impl Reader {
                     b = b
                         .child(text("Why", 16., accent).font(TextStyle::new(16., 600.)))
                         .child(
-                            self.passage(parts[4], ink)
+                            self.passage_at_width(parts[4], ink, width)
                                 .fill(rgb(soft))
                                 .radius(18.)
                                 .padding(16.),
@@ -500,7 +502,7 @@ impl Reader {
                     }
                     b = b.child(super::changing_text(
                         cx,
-                        self.passage(parts[i], ink).py(8.),
+                        self.passage_at_width(parts[i], ink, width).py(8.),
                         format!("step-{i}"),
                     ));
                     let mut actions = row();
@@ -525,7 +527,7 @@ impl Reader {
                     if c.task == 4 {
                         b = b.child(text(&c.research, 17., accent))
                     }
-                    b = b.child(self.passage(&answer.replace("|||", "\n\n"), ink));
+                    b = b.child(self.passage_at_width(&answer.replace("|||", "\n\n"), ink, width));
                 }
             } else {
                 if t.diagram {
@@ -536,7 +538,7 @@ impl Reader {
                 {
                     b = b
                         .child(heading("In plain language"))
-                        .child(self.passage(&g.gist, ink))
+                        .child(self.passage_at_width(&g.gist, ink, width))
                         .child(
                             text(&g.map, 17., accent)
                                 .fill(rgb(soft))

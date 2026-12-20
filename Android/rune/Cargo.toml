@@ -8,6 +8,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+folioquest-math = { path = "../../math" }
 rune-el = { git = "https://github.com/anomalyco/rune", rev = "605e386b1cb408990d3603b8228a8be5aeca8a93", default-features = false }
 rune-layout = { git = "https://github.com/anomalyco/rune", rev = "605e386b1cb408990d3603b8228a8be5aeca8a93", default-features = false }
 jni = "0.21.1"
