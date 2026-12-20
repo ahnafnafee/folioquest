@@ -48,6 +48,7 @@ cargo build --locked --release --target $target --jobs 3
 if ($LASTEXITCODE) {throw 'Windows build failed.'}
 Copy-Item "target\$target\release\folio-quest.exe" "$dest\FolioQuest.exe" -Force
 Copy-Item docs/user-guide.md (Join-Path $dest 'README.md') -Force
+Copy-Item LICENSE (Join-Path $dest 'LICENSE.txt') -Force
 Copy-Item CHECKS.md, Cargo.lock, NOTICE.txt, assets/Google-Sans-OFL.txt $dest -Force
 Copy-Item -LiteralPath 'assets/lucide/LICENSE' -Destination (Join-Path $dest 'Lucide-LICENSE.txt') -Force
 $phone = Join-Path $dest 'Phone Library'

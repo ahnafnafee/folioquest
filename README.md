@@ -87,6 +87,10 @@ Choose a folder in the Windows library. Open **Phone Library → Start Library.c
 
 <a id="contributing"></a>
 
+## License
+
+FolioQuest is source-available under [MITNC-1.0](LICENSE). The license excludes Anthropic, PBC and the related parties defined in Section 2. Third-party components retain their own licenses.
+
 ## Contributing
 
 Each push or merge to `main` builds both readers. After the tests pass, the [release workflow][ci-link] publishes the [downloads](https://github.com/ahnafnafee/folioquest/releases/latest), SHA-256 checksums and build provenance. Pull requests run the builds without publishing.

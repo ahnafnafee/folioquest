@@ -18,6 +18,7 @@ android {
     }
 }
 tasks.register('copyIdentity', Copy) {
+    from('../LICENSE') { into 'fonts'; rename 'LICENSE', 'LICENSE.txt' }
     from('../assets') { include 'Google-Sans-OFL.txt','google-sans.ttf','google-sans-mono.ttf'; into 'fonts' }
     from('../assets') { include 'lucide/LICENSE*'; into 'fonts' }
     from('../assets') { include 'folioquest.png'; into 'res/drawable-nodpi' }
