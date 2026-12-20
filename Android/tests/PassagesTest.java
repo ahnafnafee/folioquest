@@ -14,6 +14,11 @@ public class PassagesTest {
         if(!Passages.parsePage(prose+"\r\n2\n",2).equals(Arrays.asList(prose)))throw new AssertionError();
         if(!Passages.parsePage(prose+"\n3",2).equals(Arrays.asList(prose,"3")))throw new AssertionError();
         if(!Passages.parsePage("1",1).equals(Arrays.asList("1")))throw new AssertionError();
-        System.out.println("8 passage checks passed.");
+        check("Most researchÐincluding studies\n[12±14]Ðfocuses on adaptation.",
+              "Most research—including studies [12–14]—focuses on adaptation.");
+        check("Mean 146.13±17.64, [5±2], ±3.","Mean 146.13±17.64, [5±2], ±3.");
+        check("Ðorđe, 1ª and 2º.","Ðorđe, 1ª and 2º.");
+        check("ªStudy title,º in Proc.","“Study title,” in Proc.");
+        System.out.println("12 passage checks passed.");
     }
 }

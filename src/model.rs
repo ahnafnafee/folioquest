@@ -251,6 +251,56 @@ pub fn outline_heading(s: &str) -> bool {
     (heading(s) || numbered_section(s)) && s.chars().filter(|c| c.is_alphabetic()).count() >= 2
 }
 
+// Some PDF fonts map punctuation to unrelated Latin-1 characters. Repair
+// after segmentation so notes and saved passage indices remain stable.
+fn repair_punctuation(text: &mut String) {
+    if !text.contains(['Ð', '±', 'ª']) || text.contains("://") {
+        return;
+    }
+    let mut result = String::with_capacity(text.len());
+    let mut in_quote = false;
+    for (i, ch) in text.char_indices() {
+        let before = &text[..i];
+        let after = &text[i + ch.len_utf8()..];
+        let left = before.as_bytes().last().copied().unwrap_or_default();
+        let right = after.as_bytes().first().copied().unwrap_or_default();
+        result.push(match ch {
+            'Ð' if (left.is_ascii_alphabetic() || left == b']') && right.is_ascii_alphabetic() => {
+                '—'
+            }
+            '±' if citation_range(before, after) => '–',
+            'ª' if !in_quote
+                && (i == 0 || left.is_ascii_whitespace())
+                && right.is_ascii_alphabetic()
+                && after.contains('º') =>
+            {
+                in_quote = true;
+                '“'
+            }
+            'º' if in_quote
+                && (after.is_empty()
+                    || right.is_ascii_whitespace()
+                    || b".,;:)".contains(&right)) =>
+            {
+                in_quote = false;
+                '”'
+            }
+            _ => ch,
+        });
+    }
+    *text = result;
+}
+
+fn citation_range(before: &str, after: &str) -> bool {
+    let a = before.trim_end_matches(|c: char| c.is_ascii_digit());
+    let b = after.trim_start_matches(|c: char| c.is_ascii_digit());
+    let first = &before[a.len()..];
+    let last = &after[..after.len() - b.len()];
+    a.ends_with('[')
+        && b.starts_with(']')
+        && matches!((first.parse::<u32>(), last.parse::<u32>()), (Ok(x), Ok(y)) if x > 0 && x < y)
+}
+
 pub fn parse(pages: &[String], journal: &Journal) -> Vec<Passage> {
     let mut out = vec![];
     let mut title = "Opening".to_string();
@@ -346,6 +396,10 @@ pub fn parse(pages: &[String], journal: &Journal) -> Vec<Passage> {
             }
         }
         emit(&mut buf, &title);
+    }
+    for passage in &mut out {
+        repair_punctuation(&mut passage.text);
+        repair_punctuation(&mut passage.heading);
     }
     out
 }
@@ -470,6 +524,18 @@ mod tests {
         assert!(!outline_heading(doi));
         assert!(outline_heading("III. RESULTS"));
         assert!(!outline_heading("Figure 2. System Architecture"));
+    }
+    #[test]
+    fn pdf_punctuation_preserves_statistics_and_real_letters() {
+        let input = "Most researchÐincluding studies [12±14]Ðfocuses on adaptation. Mean 146.13±17.64, [5±2], ±3. Ðorđe, 1ª and 2º. ªStudy title,º in Proc.";
+        let ps = parse(&[input.into()], &Journal::default());
+        assert_eq!(
+            ps[0].text,
+            "Most research—including studies [12–14]—focuses on adaptation."
+        );
+        assert_eq!(ps[1].text, "Mean 146.13±17.64, [5±2], ±3.");
+        assert_eq!(ps[2].text, "Ðorđe, 1ª and 2º.");
+        assert_eq!(ps[3].text, "“Study title,” in Proc.");
     }
     #[test]
     fn reading_blocks() {

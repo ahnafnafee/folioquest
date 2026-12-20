@@ -37,7 +37,27 @@ final class Passages {
             }else paragraph.append(line).append(' ');
         }
         emit(paragraph,result);
+        // Preserve the indices used by saved places and the contents view.
+        result.replaceAll(Passages::repairPunctuation);
         return result;
+    }
+    private static final Pattern BAD_DASH=Pattern.compile("(?<=[a-zA-Z\\]])Ð(?=[a-zA-Z])");
+    private static final Pattern BAD_RANGE=Pattern.compile("\\[([0-9]+)±([0-9]+)\\]");
+    private static final Pattern BAD_QUOTE=Pattern.compile("(?<!\\S)ª([a-zA-Z].*?)º(?=$|[\\s.,;:)])");
+    private static String repairPunctuation(String text){
+        if(text.contains("://"))return text;
+        if(text.indexOf('Ð')>=0)text=BAD_DASH.matcher(text).replaceAll("—");
+        if(text.indexOf('ª')>=0)text=BAD_QUOTE.matcher(text).replaceAll("“$1”");
+        if(text.indexOf('±')<0)return text;
+        java.util.regex.Matcher ranges=BAD_RANGE.matcher(text);
+        StringBuffer out=new StringBuffer();
+        while(ranges.find()){
+            try{
+                int first=Integer.parseInt(ranges.group(1)),last=Integer.parseInt(ranges.group(2));
+                if(first>0&&first<last)ranges.appendReplacement(out,"[$1–$2]");
+            }catch(NumberFormatException ignored){ /* Not a citation number. */ }
+        }
+        return ranges.appendTail(out).toString();
     }
     private static void emit(StringBuilder text,List<String> result){
         String paragraph=text.toString().trim();
