@@ -68,9 +68,13 @@ impl Reader {
                     .font(rune::TextStyle::new(19., 700.)),
             );
         let sharing = self.phone.session.is_some() && self.panel != Panel::Library;
-        let side = if sharing { 248. } else { 160. };
+        let side = match (self.panel, sharing) {
+            (Panel::Read, true) => 376.,
+            (Panel::Read, false) | (_, true) => 248.,
+            _ => 160.,
+        };
         if self.book.is_some() {
-            brand = brand.w(side);
+            brand = brand.w(if compact { 160. } else { side });
             if matches!(self.panel, Panel::Read | Panel::More) {
                 brand = brand
                     .label("FolioQuest home")
@@ -89,9 +93,20 @@ impl Reader {
         let mut foot = row().flex_wrap().w_full().justify_center();
         let mut progress = 0.;
         if let Some(b) = &self.book {
-            let mut actions = rune::row().w(side).items_center().justify_end();
+            let mut actions = rune::row().w(side).items_center().justify_end().gap(8.);
             if sharing {
-                actions = actions.gap(8.).child(self.phone_button(cx));
+                actions = actions.child(self.phone_button(cx));
+            }
+            if matches!(self.panel, Panel::Read | Panel::Map) {
+                actions = actions.child(
+                    self.btn(cx, "Contents", Show(Panel::Contents), false)
+                        .key("open-contents"),
+                );
+            } else if self.panel == Panel::Contents {
+                actions = actions.child(
+                    self.btn(cx, "Pages", Show(Panel::Map), false)
+                        .key("open-pages"),
+                );
             }
             if self.panel == Panel::Read {
                 actions = actions.child(self.btn(cx, "More", Show(Panel::More), false));
@@ -170,6 +185,18 @@ impl Reader {
                         Next(1),
                         true,
                     ));
+            }
+            if matches!(self.panel, Panel::Read | Panel::Source)
+                && let Some((at, _)) = self.return_at
+                && let Some(previous) = b.ps.get(at)
+                && at != b.journal.at
+            {
+                let label = if previous.page == b.current().page {
+                    "Return to passage".into()
+                } else {
+                    format!("Return to page {}", previous.page + 1)
+                };
+                foot = foot.child(self.btn(cx, label, Return, false).key("return-to-place"));
             }
         } else {
             let mut actions =

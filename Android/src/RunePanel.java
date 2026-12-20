@@ -3,7 +3,6 @@ package app.folioquest.reader;
 import android.app.Dialog;
 import android.animation.ValueAnimator;
 import android.view.animation.DecelerateInterpolator;
-import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
 
@@ -65,12 +64,51 @@ final class RunePanel extends ViewGroup {
         }
     }
     private Button action(String label,int icon,boolean primary,Runnable run){
+        return action(label,icon,primary,run,false);
+    }
+    private Button action(String label,int icon,boolean primary,Runnable run,boolean submenu){
         Button button=reader.button(label,icon,primary,()->{
             if(dialog!=null)dialog.dismiss();
             run.run();
         },true);
         if(scene==HOME)button.setIncludeFontPadding(false);
+        if(scene==TOOLS||scene==SETTINGS){
+            Reader r=reader;
+            Palette p=r.palette;
+            button.setIncludeFontPadding(false);
+            button.setMinimumHeight(r.dp(52));
+            button.setPaddingRelative(r.dp(14),r.dp(10),r.dp(14),r.dp(10));
+            button.setCompoundDrawablePadding(r.dp(16));
+            button.setTextColor(p.ink);
+            button.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf((p.accent&0xffffff)|0x22000000),
+                null,r.shape(android.graphics.Color.WHITE,16)));
+            if(submenu){
+                android.graphics.drawable.Drawable arrow=r.getDrawable(R.drawable.ic_chevron_right).mutate();
+                arrow.setTint(p.muted);
+                arrow.setBounds(0,0,r.dp(18),r.dp(18));
+                button.setCompoundDrawablesRelative(button.getCompoundDrawablesRelative()[0],null,arrow,null);
+            }
+        }
         return button;
+    }
+    private View menuHeader(String label){
+        Reader r=reader;
+        LinearLayout row=new LinearLayout(r);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPaddingRelative(r.dp(14),0,0,r.dp(4));
+        TextView heading=r.text(label,18,r.palette.accent,true);
+        heading.setAccessibilityHeading(true);
+        row.addView(heading,new LinearLayout.LayoutParams(0,LayoutParams.WRAP_CONTENT,1));
+        boolean nested=scene==SETTINGS||b.equals("page");
+        ImageButton close=new ImageButton(r);
+        close.setImageResource(nested?R.drawable.ic_back:R.drawable.ic_x);
+        close.setColorFilter(r.palette.ink);
+        close.setContentDescription(nested?"Back to reading tools":"Close reading tools");
+        close.setBackground(r.buttonBackground(false));
+        close.setOnClickListener(v->dialog.cancel());
+        row.addView(close,r.dp(48),r.dp(48));
+        return row;
     }
     private Button navigation(String label,int direction){
         Reader r=reader;
@@ -141,41 +179,50 @@ final class RunePanel extends ViewGroup {
             case "recent":return action(value,R.drawable.ic_reread,false,r::recentMenu);
             case "library":return action(value,R.drawable.ic_pc,false,r::openLibrary);
             case "disconnect":return action(value,R.drawable.ic_disconnect,false,r::disconnect);
-            case "theme":return action(value,R.drawable.ic_palette,false,r::themeMenu);
-            case "counter":return counter=r.metadata(value,p.accent);
+            case "theme":return action(value,R.drawable.ic_palette,false,r::themeMenu,true);
+            case "counter":counter=r.metadata(value,p.accent);r.bindContents(counter);return counter;
             case "body":case "comparison":
                 view=r.text(value,r.size,p.ink,false);
                 if(key.equals("body")){passage=view;r.enableSelection(view);}
                 if(r.readingFont!=null)view.setTypeface(r.readingFont);
                 view.setLineHeight(Math.round(view.getTextSize()*1.6f));return view;
             case "guide":return guide=action(value,R.drawable.ic_page,false,()->r.guide(c));
-            case "source-label":return r.metadata(value,p.muted);
+            case "source-label":view=r.metadata(value,p.muted);r.bindContents(view);return view;
             case "source":return r.originalPage(r.page);
             case "back":return navigation(value,-1);
             case "more":return navigation(value,0);
             case "next":return navigation(value,1);
-            case "menu-title":return r.text(value,23,p.accent,true);
+            case "menu-title":return dialog==null?r.text(value,23,p.accent,true):menuHeader(value);
+            case "section-rule":case "navigation-rule":
+                FrameLayout divider=new FrameLayout(r);
+                divider.setPadding(r.dp(14),r.dp(6),r.dp(14),r.dp(6));
+                View line=new View(r);
+                line.setBackgroundColor((p.muted&0xffffff)|0x45000000);
+                divider.addView(line,LayoutParams.MATCH_PARENT,r.dp(1));
+                return divider;
             case "document":
                 view=r.text(value,16,p.muted,false);
-                if(scene==TOOLS){view.setMaxLines(2);view.setEllipsize(TextUtils.TruncateAt.END);}
+                view.setPaddingRelative(r.dp(14),r.dp(8),r.dp(14),r.dp(8));
                 return view;
             case "home":return action(value,R.drawable.ic_house,false,r::home);
             case "pick":return action(value,R.drawable.ic_folder,false,r::pickPdf);
-            case "explain":return action(value,0,false,()->new Ask(r).show());
+            case "explain":return action(value,R.drawable.ic_lightbulb,false,()->new Ask(r).show());
             case "whole":case "parts":
                 return action(value,key.equals("whole")?R.drawable.ic_passage:R.drawable.ic_parts,false,()->{
                     r.part=r.part<0?0:-1;r.changePassage();
                 });
             case "recall":return action(value,R.drawable.ic_brain,false,()->r.recall(false));
-            case "page":return action(value,R.drawable.ic_page,false,()->r.toolsMenu(true));
-            case "settings":return action(value,R.drawable.ic_text_cursor,false,r::fontMenu);
+            case "contents":return action(value,R.drawable.ic_passage,false,r::contents,true);
+            case "return-spot":return action(r.returnLabel(),R.drawable.ic_back,false,r::returnSpot);
+            case "page":return action(value,R.drawable.ic_page,false,()->r.toolsMenu(true),true);
+            case "settings":return action(value,R.drawable.ic_text_cursor,false,r::fontMenu,true);
             case "passage":return action(value,R.drawable.ic_passage,false,r::toggleOriginal);
             case "original":return action(value,R.drawable.ic_page,false,r::toggleOriginal);
             case "restart":return action(value,R.drawable.ic_reread,false,()->{
                 boolean original=r.source;r.source=false;r.part=-1;r.pos=0;
                 if(original)r.read();else r.changePassage();
             });
-            case "font-size":return r.metadata(value,p.ink);
+            case "font-size":view=r.metadata(value,p.muted);view.setPaddingRelative(r.dp(14),r.dp(12),0,r.dp(4));return view;
             case "larger":return action(value,R.drawable.ic_larger,false,()->r.resizeText(2));
             case "smaller":return action(value,R.drawable.ic_smaller,false,()->r.resizeText(-2));
             case "default-font":return action(value,r.readingFont==null?R.drawable.ic_check:R.drawable.ic_text_cursor,false,r::defaultFont);

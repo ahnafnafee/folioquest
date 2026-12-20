@@ -194,6 +194,63 @@ fn heading(s: &str) -> bool {
                 * 2
                 > n)
 }
+fn numbered_section(s: &str) -> bool {
+    let Some((number, name)) = s.split_once(char::is_whitespace) else {
+        return false;
+    };
+    let number = number.trim_end_matches('.');
+    let decimal = number.split('.').all(|part| {
+        !part.is_empty() && part.len() <= 2 && part.bytes().all(|b| b.is_ascii_digit())
+    });
+    let roman = matches!(
+        number,
+        "I" | "II" | "III" | "IV" | "V" | "VI" | "VII" | "VIII" | "IX" | "X"
+    );
+    (decimal || roman) && name.trim_start().starts_with(char::is_uppercase)
+}
+
+pub fn outline_heading(s: &str) -> bool {
+    let s = s.trim();
+    if s.len() >= 95
+        || s.split_whitespace().count() > 10
+        || s.ends_with(['.', ',', ':', ';', '-'])
+        || s.contains(['@', '©', '=', '∗'])
+        || s.contains("://")
+    {
+        return false;
+    }
+    let lower = s.to_lowercase();
+    if [
+        "digital object identifier",
+        "doi:",
+        "doi ",
+        "issn",
+        "isbn",
+        "published by",
+        "copyright",
+        "manuscript received",
+        "received ",
+        "accepted ",
+        "index terms",
+        "keywords",
+        "fig. ",
+        "figure ",
+        "table ",
+        "ieee transactions",
+        "vol. ",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+        || lower.contains("et al.")
+        || lower.contains("university of ")
+        || lower.contains(" university")
+        || lower.contains(", and ")
+    {
+        return false;
+    }
+    (heading(s) || numbered_section(s)) && s.chars().filter(|c| c.is_alphabetic()).count() >= 2
+}
+
 pub fn parse(pages: &[String], journal: &Journal) -> Vec<Passage> {
     let mut out = vec![];
     let mut title = "Opening".to_string();
@@ -249,10 +306,16 @@ pub fn parse(pages: &[String], journal: &Journal) -> Vec<Passage> {
             }
             if heading(l) {
                 emit(&mut buf, &title);
-                title = l.to_string();
+                // Keep the original passage boundary so existing notes and pins stay put.
+                if outline_heading(l) {
+                    title = l.to_string();
+                }
                 buf.push_str(l);
                 emit(&mut buf, &title);
                 continue;
+            }
+            if buf.is_empty() && numbered_section(l) && outline_heading(l) {
+                title = l.to_string();
             }
             for word in l.split_whitespace() {
                 if !buf.is_empty() {
@@ -393,6 +456,20 @@ mod tests {
             ps.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
             raw[0].lines().collect::<Vec<_>>()
         );
+    }
+    #[test]
+    fn publication_metadata_does_not_replace_section_titles() {
+        let doi = "Digital Object Identifier: xx.xxxx/TVCG.201x.xxxxxxx";
+        let input = format!(
+            "Abstract\nOne idea.\n{doi}\nSecond idea.\n2.1 Study design\nWe measured speed."
+        );
+        let ps = parse(&[input], &Journal::default());
+        assert_eq!(ps[2].text, doi);
+        assert_eq!(ps[3].heading, "Abstract");
+        assert_eq!(ps[4].heading, "2.1 Study design");
+        assert!(!outline_heading(doi));
+        assert!(outline_heading("III. RESULTS"));
+        assert!(!outline_heading("Figure 2. System Architecture"));
     }
     #[test]
     fn reading_blocks() {

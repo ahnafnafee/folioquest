@@ -34,6 +34,7 @@ enum Panel {
     Recall,
     Split,
     Settings,
+    Contents,
     Map,
     Find,
     Note,
@@ -472,11 +473,15 @@ impl Reader {
         self.word = 0;
         self.visible = false;
         if let Some(b) = &mut self.book {
-            if remember {
+            let target = n.min(b.ps.len() - 1);
+            let remember = remember && target != b.journal.at;
+            if remember
+                && (self.return_at.is_none() || !matches!(self.panel, Panel::Contents | Panel::Map))
+            {
                 self.return_at = Some((b.journal.at, b.journal.start))
             }
             let start = b.journal.start;
-            b.journal.at = n.min(b.ps.len() - 1);
+            b.journal.at = target;
             b.journal.start = if remember {
                 b.journal.at
             } else {
@@ -486,6 +491,14 @@ impl Reader {
                 b.journal.start = indices[0];
             }
             self.panel = Panel::Read;
+        }
+    }
+    fn return_to_passage(&mut self) {
+        if let Some((i, start)) = self.return_at.take() {
+            self.position(i, false);
+            if let Some(b) = &mut self.book {
+                b.journal.start = start
+            }
         }
     }
     fn clock(&mut self, cx: &mut Tx) {
@@ -553,6 +566,12 @@ impl Reader {
         self.sync_field(cx);
     }
     fn transition_reading(&self, before: (Panel, usize, usize), cx: &mut Tx) {
+        if self.panel == Panel::Read
+            && before.0 != Panel::Read
+            && before.1 != self.reading_position().1
+        {
+            cx.scroll_to_instant(self.scroll_key(), 0., 0.);
+        }
         if before != self.reading_position() && before.0 == self.panel {
             match self.panel {
                 Panel::Read | Panel::Split | Panel::Explain => {
@@ -787,14 +806,7 @@ impl Reader {
                 }
             }
             Jump(i) => self.position(i, true),
-            Return => {
-                if let Some((i, start)) = self.return_at.take() {
-                    self.position(i, false);
-                    if let Some(b) = &mut self.book {
-                        b.journal.start = start
-                    }
-                }
-            }
+            Return => self.return_to_passage(),
             Page(delta) => {
                 let b = self.book.as_ref().unwrap();
                 let n = b
@@ -1034,6 +1046,9 @@ impl Reader {
                 },
             ),
             "m" if self.panel == Panel::Read && self.book.is_some() => Action::Show(Panel::More),
+            "t" if self.panel == Panel::Read && self.book.is_some() => {
+                Action::Show(Panel::Contents)
+            }
             "q" if !editing
                 && matches!(
                     self.panel,
@@ -1160,6 +1175,7 @@ fn reading_shortcut(panel: Panel, key: &str) -> bool {
         Panel::Read => true,
         Panel::More => matches!(key, "f" | "d" | "r" | "b" | "h" | "n" | "space"),
         Panel::Source => matches!(key, "left" | "right" | "pageup" | "pagedown"),
+        Panel::Map | Panel::Contents => key == "f",
         Panel::Split => matches!(key, "left" | "right" | "f"),
         Panel::Recall => matches!(key, "left" | "right" | "r"),
         Panel::Pace | Panel::Challenge => matches!(key, "left" | "right" | "space"),
@@ -1175,6 +1191,7 @@ fn secondary_panels_do_not_move_or_edit_the_underlying_passage() {
         Panel::Notes,
         Panel::Recent,
         Panel::Map,
+        Panel::Contents,
     ] {
         for key in ["left", "right", "pageup", "pagedown", "b", "h", "n"] {
             assert!(!reading_shortcut(panel, key));

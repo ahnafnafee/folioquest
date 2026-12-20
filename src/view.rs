@@ -1,3 +1,5 @@
+#[path = "contents.rs"]
+mod contents;
 #[path = "diagram_view.rs"]
 mod diagram_view;
 #[path = "library_view.rs"]
@@ -86,7 +88,13 @@ fn home_width(viewport: f32) -> f32 {
 fn panel_geometry(viewport: f32, requested: i32, panel: Panel) -> (f32, f32) {
     let inset = if viewport < 940. { 20. } else { 32. };
     let width = match panel {
-        Panel::Settings | Panel::More | Panel::Library | Panel::Providers | Panel::Models => 770.,
+        Panel::Settings
+        | Panel::More
+        | Panel::Library
+        | Panel::Providers
+        | Panel::Models
+        | Panel::Contents
+        | Panel::Map => 770.,
         _ => requested as f32,
     };
     (inset, width.min(viewport - 40. - inset - inset))
@@ -105,6 +113,8 @@ fn responsive_panel_matrix() {
                 Panel::Split,
                 Panel::Settings,
                 Panel::More,
+                Panel::Contents,
+                Panel::Map,
                 Panel::Library,
                 Panel::Providers,
                 Panel::Models,
@@ -181,6 +191,7 @@ fn command_icon(action: &Cmd) -> Option<&'static str> {
         Cmd::Show(Panel::More) => "ellipsis",
         Cmd::Show(Panel::Source) => "file-text",
         Cmd::Show(Panel::Map) => "layers",
+        Cmd::Show(Panel::Contents) => "list-tree",
         Cmd::Show(Panel::Find) => "search",
         Cmd::Show(Panel::Settings) => "settings",
         Cmd::Show(Panel::Note) => "sticky-note",
@@ -836,6 +847,9 @@ impl Reader {
         let j = &b.journal;
         let i = j.at;
         let p = b.current();
+        if self.panel == Panel::Contents {
+            return self.contents(width);
+        }
         if self.panel == Panel::Map {
             return self.page_picker(cx, width);
         }

@@ -137,8 +137,8 @@ jobs:
           mkdir -p build/check
           curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20251224/json-20251224.jar -o build/json.jar
           echo '2a3438fbf9293174ea82bdfa35e83d8b965cfe6bddc034a1ac5d60107174c209  build/json.jar' | sha256sum -c -
-          javac -encoding UTF-8 -d build/check -cp "$jar" src/{Library,Passages,Figures,Model,Palette,RecentPapers,Catalog,PageSwipe}.java tests/{Pairing,Passages,Figures,Model,Palette,History,Catalog,PageSwipe,PcModels}Test.java
-          for suite in Pairing Passages Figures Model Palette History Catalog PageSwipe PcModels; do
+          javac -encoding UTF-8 -d build/check -cp "$jar" src/{Library,Passages,Figures,Model,Palette,RecentPapers,Catalog,PageSwipe,ContentsIndex}.java tests/{Pairing,Passages,Figures,Model,Palette,History,Catalog,PageSwipe,PcModels,ContentsIndex}Test.java
+          for suite in Pairing Passages Figures Model Palette History Catalog PageSwipe PcModels ContentsIndex; do
             java -cp "build/check:build/json.jar:$jar" "app.folioquest.reader.${suite}Test"
           done
       - name: Build unsigned APK

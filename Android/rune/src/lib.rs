@@ -67,71 +67,61 @@ fn nav(d: f32) -> El {
         .child(text("Next").key("next").grow(1.).min_w(0.))
 }
 
-fn tools(title: &str, mode: &str, stacked: bool, d: f32) -> El {
-    let page = mode == "page";
-    let mut menu = col()
-        .key("menu")
-        .w_full()
-        .padding(18. * d)
-        .gap(10. * d)
-        .child(
-            col()
-                .w_full()
-                .child(label(
-                    "menu-title",
-                    if page {
-                        "Page and paper"
-                    } else {
-                        "Reading tools"
-                    },
-                ))
-                .child(label("document", title)),
-        );
-    if !page {
-        let choices = if stacked {
-            col()
-                .child(label("home", "Home"))
-                .child(label("pick", "Open PDF"))
+fn tools(position: &str, mode: &str, can_return: bool, d: f32) -> El {
+    let mut menu = col().key("menu").w_full().padding(12. * d).child(label(
+        "menu-title",
+        if mode == "page" {
+            "Page and paper"
         } else {
-            row()
-                .child(text("Home").key("home").grow(1.).min_w(0.))
-                .child(text("Open PDF").key("pick").grow(1.).min_w(0.))
-        };
-        menu = menu.child(choices.gap(8. * d).w_full());
+            position
+        },
+    ));
+    if mode != "page" && can_return {
+        menu = menu.child(label("return-spot", "Return to my place"));
     }
-    if mode == "prose" || mode == "part" {
-        menu.child(label("explain", "Explain"))
-            .child(if mode == "part" {
-                label("whole", "Full passage")
-            } else {
-                label("parts", "Break it down")
-            })
-            .child(label("recall", "Recall this passage"))
-            .child(label("page", "Page and paper"))
-            .child(label("settings", "Reading settings"))
-    } else {
-        if mode != "scan" {
-            menu = menu
-                .child(if page {
-                    label("original", "Original page")
-                } else {
-                    label("passage", "Read passage")
-                })
+    match mode {
+        "page" => {
+            return menu
+                .child(label("original", "Original page"))
                 .child(label("restart", "Reread page"));
         }
-        if !page {
-            menu = menu.child(label("theme", "Theme"));
+        "prose" | "part" => {
+            menu = menu
+                .child(label("explain", "Explain"))
+                .child(if mode == "part" {
+                    label("whole", "Full passage")
+                } else {
+                    label("parts", "Break it down")
+                })
+                .child(label("recall", "Recall this passage"))
+                .child(label("section-rule", ""))
+                .child(label("contents", "Contents"))
+                .child(label("page", "Page view"))
+                .child(label("settings", "Reading settings"));
         }
-        menu
+        "source" => {
+            menu = menu
+                .child(label("passage", "Read passage"))
+                .child(label("restart", "Reread page"))
+                .child(label("contents", "Contents"))
+                .child(label("theme", "Theme"));
+        }
+        _ => {
+            menu = menu
+                .child(label("contents", "Contents"))
+                .child(label("theme", "Theme"))
+        }
     }
+    menu.child(label("navigation-rule", ""))
+        .child(label("home", "Home"))
+        .child(label("pick", "Open PDF"))
 }
 
 fn settings(size: &str, d: f32) -> El {
     let current = size.parse::<u32>().unwrap_or(22);
     let mut menu = col()
         .key("menu")
-        .padding(18. * d)
-        .gap(10. * d)
+        .padding(12. * d)
         .w_full()
         .child(label("menu-title", "Reading settings"))
         .child(label("theme", "Theme"))
@@ -479,8 +469,15 @@ mod tests {
     fn passage_and_tools_follow_context() {
         assert!(keys(&reading("Page 1", "Fig. 1", "Figure 1", 1.)).contains(&"guide".into()));
         for mode in ["part", "prose", "scan", "source"] {
-            let nodes = keys(&tools("Paper", mode, false, 1.));
-            assert!(nodes.contains(&"pick".into()) && nodes.contains(&"home".into()));
+            let nodes = keys(&tools("Page 1", mode, false, 1.));
+            assert_eq!(
+                &nodes[nodes.len() - 3..],
+                ["navigation-rule", "home", "pick"]
+            );
+            assert!(!nodes.contains(&"document".into()));
+            assert!(nodes.contains(&"contents".into()));
+            assert!(!nodes.contains(&"return-spot".into()));
+            assert!(keys(&tools("Page 2", mode, true, 1.)).contains(&"return-spot".into()));
             assert_eq!(
                 nodes.contains(&"explain".into()),
                 matches!(mode, "part" | "prose")

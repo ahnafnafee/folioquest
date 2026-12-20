@@ -34,6 +34,9 @@ public final class Reader extends Activity {
     LinearLayout root;
     private RunePanel readingPanel;
     private ActionMode selectionMode;
+    private Bundle savedSpot;
+    private ContentsDialog contentsDialog;
+    private int savedScrollY;
     TextView header;
     volatile int generation;
     int page, count, pos, size, part=-1;
@@ -170,7 +173,14 @@ public final class Reader extends Activity {
         ImageView icon=new ImageView(this);icon.setImageBitmap(bookIcon);
         top.addView(icon,dp(34),dp(34));
         header=text(label,19,label.equals("FolioQuest")?palette.wordmark:palette.accent,true);header.setMaxLines(1);header.setEllipsize(TextUtils.TruncateAt.END);
-        header.setPadding(dp(10),0,0,0);top.addView(header,FILL,WRAP);
+        header.setPadding(dp(10),0,0,0);top.addView(header,new LinearLayout.LayoutParams(0,WRAP,1));
+        if(state.equals("read")&&canReturn()){
+            Button back=button(returnLabel(),R.drawable.ic_back,false,this::returnSpot);
+            back.setMinWidth(0);
+            back.setMaxWidth(getResources().getDisplayMetrics().widthPixels-dp(88));
+            back.setMaxLines(1);back.setEllipsize(TextUtils.TruncateAt.END);
+            top.addView(back,WRAP,WRAP);
+        }
         root.addView(top,FILL,dp(56));
     }
     LinearLayout area(){
@@ -242,6 +252,7 @@ public final class Reader extends Activity {
         });
         Uri u=getIntent().getData();
         if(saved!=null&&saved.getBoolean("reading")){
+            savedSpot=saved.getBundle("spot");
             draft=saved.getString("draft","");
             compared=saved.getBoolean("compared");
             returnScroll=saved.getInt("returnScroll");
@@ -250,8 +261,12 @@ public final class Reader extends Activity {
         else if(u!=null&&"content".equals(u.getScheme()))open(u,null,null);
         else home();
     }
-    @Override protected void onDestroy(){generation++;io.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){
+        if(contentsDialog!=null)contentsDialog.dismiss();
+        generation++;io.shutdownNow();super.onDestroy();
+    }
     @Override protected void onSaveInstanceState(Bundle b){
+        if(canReturn())b.putBundle("spot",savedSpot);
         if(screen.equals("recall")&&recallAnswer!=null){
             b.putBoolean("recall",true);b.putString("draft",recallAnswer.getText().toString());
             b.putBoolean("compared",compared);b.putInt("returnScroll",returnScroll);
@@ -575,7 +590,7 @@ public final class Reader extends Activity {
         resumePaper(false);
     }
     void resumePaper(boolean resumeRecall){
-        key=prefs.getString("key","");title=prefs.getString("title","PDF");file=last();
+        key=prefs.getString("key","");if(!canReturn())savedSpot=null;title=prefs.getString("title","PDF");file=last();
         source=prefs.getBoolean(key+"source",false);originPage=-1;
         load(prefs.getInt(key+"page",0),prefs.getInt(key+"pos",-1),prefs.getInt(key+"part",-1),resumeRecall);
     }
@@ -604,6 +619,9 @@ public final class Reader extends Activity {
         load(n,source&&originPage==n?originPos:at,-1,false);
     }
     void load(int n,int at,int restorePart,boolean resumeRecall){
+        load(n,at,restorePart,resumeRecall,null);
+    }
+    private void load(int n,int at,int restorePart,boolean resumeRecall,Runnable onLoaded){
         File f=file;
         work("Reading page "+(n+1)+"…",()->{
             try(PdfRenderer pdf=renderer(f);PdfRenderer.Page pg=pdf.openPage(n)){
@@ -620,6 +638,8 @@ public final class Reader extends Activity {
                 int chosen=Math.max(0,Math.min(index,items.size()-1));
                 return ()->{
                     page=n;pos=chosen;count=total;passages=items;part=-1;
+                    savedScrollY=0;
+                    if(onLoaded!=null)onLoaded.run();
                     if(!source&&!items.isEmpty()&&restorePart>=0&&restorePart<pieces().length)part=restorePart;
                     read();
                     if(resumeRecall&&!items.isEmpty())recall(true);
@@ -698,6 +718,7 @@ public final class Reader extends Activity {
                     bitmap.eraseColor(Color.WHITE);pg.render(bitmap,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
                     runOnUiThread(()->{if(g==generation){
                         img.setImageBitmap(bitmap);
+                        if(screen.equals("read"))restorePosition(img);
                         img.setOnClickListener(v->new Lightbox(this,bitmap,n+1).show());
                     }});
                 }catch(Exception e){runOnUiThread(()->{if(g==generation)notice("Unable to render this page.");});}
@@ -741,6 +762,20 @@ public final class Reader extends Activity {
         start("read","FolioQuest");
         changePassage();
         root.addView(new RunePanel(this,RunePanel.NAV,"","","",false,null),FILL,WRAP);
+        if(readingPanel!=null)restorePosition(readingPanel);
+    }
+    // The bitmap may arrive after the ScrollView's first layout. Restore only
+    // once its child has a measured height, otherwise Android clamps y to zero.
+    private void restorePosition(View child){
+        if(savedScrollY<=0)return;
+        View scroll=root.getChildAt(1);
+        int y=savedScrollY;savedScrollY=0;
+        child.addOnLayoutChangeListener(new View.OnLayoutChangeListener(){
+            public void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob){
+                v.removeOnLayoutChangeListener(this);
+                scroll.post(()->scroll.scrollTo(0,y));
+            }
+        });
     }
     void changePassage(){
         // A scan has no passage index. Keep the user's reading mode for the next text page.
@@ -806,6 +841,45 @@ public final class Reader extends Activity {
     void more(){
         toolsMenu(false);
     }
+    void bindContents(TextView label){
+        label.setMinimumHeight(dp(48));label.setGravity(Gravity.CENTER_VERTICAL);
+        label.setCompoundDrawablePadding(dp(8));
+        android.graphics.drawable.Drawable arrow=getDrawable(R.drawable.ic_chevron_down).mutate();
+        arrow.setTint(label.getCurrentTextColor());
+        label.setCompoundDrawablesRelativeWithIntrinsicBounds(null,null,arrow,null);
+        label.setOnClickListener(v->contents());
+        label.setStateDescription("Open contents");
+    }
+    void contents(){
+        if(!screen.equals("read")||contentsDialog!=null&&contentsDialog.isShowing())return;
+        contentsDialog=new ContentsDialog(this);contentsDialog.show();
+    }
+    boolean canReturn(){return savedSpot!=null&&key.equals(savedSpot.getString("key"));}
+    String returnLabel(){
+        return "Return to page "+(savedSpot.getInt("page")+1);
+    }
+    private Bundle captureSpot(){
+        Bundle spot=new Bundle();
+        spot.putString("key",key);spot.putBoolean("source",source);
+        spot.putInt("page",page);spot.putInt("pos",pos);spot.putInt("part",part);
+        spot.putInt("origin",originPage);spot.putInt("originPos",originPos);spot.putInt("originPart",originPart);
+        spot.putInt("scroll",root.getChildAt(1).getScrollY());
+        return spot;
+    }
+    void jumpFromContents(int n,int at){
+        if(n==page&&at==pos&&part<0&&!source)return;
+        Bundle initial=canReturn()?savedSpot:captureSpot();
+        load(n,at,-1,false,()->{savedSpot=initial;source=false;originPage=-1;});
+    }
+    void returnSpot(){
+        if(!canReturn())return;
+        Bundle spot=savedSpot;
+        load(spot.getInt("page"),spot.getInt("pos"),spot.getInt("part"),false,()->{
+            savedSpot=null;source=spot.getBoolean("source");
+            originPage=spot.getInt("origin");originPos=spot.getInt("originPos");originPart=spot.getInt("originPart");
+            savedScrollY=spot.getInt("scroll");
+        });
+    }
     private int menuWidth(){
         return Math.min(dp(390),getResources().getDisplayMetrics().widthPixels-dp(32));
     }
@@ -813,13 +887,22 @@ public final class Reader extends Activity {
         Dialog dialog=new Dialog(this);
         String mode=pageTools?"page":passages.isEmpty()?"scan":source?"source":part>=0?"part":"prose";
         if(pageTools)dialog.setOnCancelListener(d->more());
-        float label=text("",16,palette.accent,true).getPaint().measureText("Open PDF ");
-        boolean stacked=menuWidth()-dp(44)<2*(dp(60)+label);
-        showMenu(dialog,new RunePanel(this,RunePanel.TOOLS,title,mode,"",stacked,dialog));
+        String position="Page "+(page+1);
+        if(!source&&!passages.isEmpty())position+=" · Passage "+(pos+1);
+        showMenu(dialog,new RunePanel(this,RunePanel.TOOLS,position,mode,"",canReturn(),dialog));
     }
     void showMenu(Dialog dialog,View menu){
         ScrollView scroll=new ScrollView(this);scroll.addView(menu);
         dialog.setContentView(scroll);dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
-        dialog.show();dialog.getWindow().setLayout(menuWidth(),WRAP);
+        Window window=dialog.getWindow();
+        if(menu instanceof RunePanel){
+            window.setGravity(Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+            WindowManager.LayoutParams attrs=window.getAttributes();
+            attrs.y=dp(12);
+            window.setAttributes(attrs);
+            scroll.setClipToOutline(true);
+            scroll.setBackground(shape(palette.paper,28));
+        }
+        dialog.show();window.setLayout(menuWidth(),WRAP);
     }
 }

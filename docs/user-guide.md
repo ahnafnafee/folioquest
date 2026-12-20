@@ -10,6 +10,8 @@ To use Windows providers, turn on **Allow PC models** before **Start sharing**. 
 
 **Android 15 and newer**  Install the APK and choose **Open a PDF** to read a document from your phone. To browse the PC library, launch **Start Library.cmd** in the **Phone Library** folder on the PC, then pair using **PC library** on the phone. Reading positions are independent on each device. Open **More** for optional **Recall** or **Explain**. To use **Ask**, configure an OpenAI-compatible provider and model on the phone. The API key lasts for the session. See Android/README.md in the source tree or Phone Library/Android.md in the portable archive for setup.
 
+Choose **Contents** or press **T** in the Windows reader to see the current section and jump to another. **Pages** shows page previews. On Android, tap the page counter or choose **More → Contents**. The **Passages** tab lists the current page’s text. Both readers keep your original position through multiple jumps. Use **Return** to go back. Headings are inferred from PDF text, so scans and unusual layouts may only have page links.
+
 **Windows x64**  Extract the portable ZIP and open FolioQuest.exe. Keep pdfium.dll beside it. To build from source, follow the steps below.
 
 ## Focus mode

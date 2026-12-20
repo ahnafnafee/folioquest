@@ -4,6 +4,8 @@ For Android 15 or later, install the [signed universal APK](https://github.com/a
 
 ## Reading
 
+Tap the page and passage counter or choose **More → Contents**. **Pages** shows detected headings under their page numbers. **Passages** lets you jump within the current text page. Scans still have page links. The reader keeps your starting place through multiple jumps. Tap **Return to page** in the header to go back.
+
 Swipe left across a passage to advance and right to go back. Scroll vertically to read long passages. Start away from the screen edges. Swipes pause during text selection.
 
 Long-press a word in a passage or phrase, adjust the selection handles, then tap **Explain selection**. The highlighted text is the default context. Add an optional question and tap **Ask** when ready.
