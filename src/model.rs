@@ -79,34 +79,13 @@ pub fn phrases(t: &str) -> Vec<String> {
     parts
 }
 
-pub fn papers(dir: &std::path::Path) -> std::io::Result<Vec<PathBuf>> {
-    let mut paths: Vec<_> = std::fs::read_dir(dir)?
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pdf")) && p.is_file())
-        .collect();
-    paths.sort_by_cached_key(|p| {
-        let name = p
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase();
-        (
-            name.split('.')
-                .next()
-                .unwrap_or("")
-                .parse::<usize>()
-                .unwrap_or(usize::MAX),
-            name,
-        )
-    });
-    Ok(paths)
-}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub explainer: crate::explain::Config,
     pub library: Option<PathBuf>,
+    pub library_sort: crate::library::Sort,
+    pub search_sort: crate::library::Sort,
     pub font: usize,
     pub size: i32,
     pub space: i32,
@@ -126,6 +105,8 @@ impl Default for Settings {
         Self {
             explainer: Default::default(),
             library: None,
+            library_sort: Default::default(),
+            search_sort: crate::library::Field::Relevance.initial(),
             font: 0,
             size: 23,
             space: 16,

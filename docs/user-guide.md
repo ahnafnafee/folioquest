@@ -12,7 +12,9 @@ FolioQuest presents a research paper one passage at a time. The Windows reader u
 
 On Windows and Android, choose **More → Home** to leave a paper at your saved position, or **More → Open PDF** to choose another file. Canceling the picker keeps the current paper open. On Windows, you can also click the FolioQuest logo or press **Ctrl+Home** to go home. **Ctrl+O** opens the file picker.
 
-On Windows, choose **Library** on Home or **More → Library** while reading and select a folder of PDFs. Type part of a filename, then press Enter to open the first result shown. The library lists PDFs directly in the folder, 40 at a time. You can also drop a folder on the executable.
+On Windows, choose **Library** on Home or **More → Library** while reading and select a folder of PDFs. Press Enter to open the first result on the displayed page. You can also drop a folder on the executable.
+
+On Windows and in the Android PC library, select the sort field and direction above the results. Use the page selector to jump to any page of 24 papers. Windows also supports Page Up and Page Down. Searching and browsing remember separate sort orders. Relevance prioritizes title matches. When Paper Library citation data is available, you can also search and sort by first author, publication year or venue. Missing values appear last.
 
 Focus is the default for new installations. New papers start at the first passage after a recognized abstract heading. Existing papers resume at the saved passage. Open **More → Paper → Pages** for a short list of previews. The current page is marked. Choose a preview or move through earlier and later pages. To jump directly to page 12, press **Ctrl+F** and enter `#12`.
 
@@ -23,7 +25,7 @@ Focus is the default for new installations. New papers start at the first passag
 
 ## Resume a paper
 
-Windows saves your position as you read. Use **Ctrl+S** or **More → Paper → Save place** for confirmation. Open **Recent** to see the last ten paths and their saved positions. Clearing the list keeps each paper's journal. Reopen the same PDF to use it again.
+Windows saves your position as you read. Use **Ctrl+S** or **More → Paper → Save place** for confirmation. Open **Recent** to see the last ten paths and their saved positions. Select × beside a title to remove just that paper. Undo restores the entry. Hover over a shortened title to read it in full. Clearing the list keeps each paper's journal. Reopen the same PDF to use it again.
 
 Android keeps up to eight private offline copies within 512 MiB. Use **Recent papers** to switch papers. Removing an entry also removes its offline copy and saved position. The original stays where you opened it. Reading positions are separate on each device.
 

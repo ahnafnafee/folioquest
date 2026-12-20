@@ -1,5 +1,7 @@
 #[path = "diagram_view.rs"]
 mod diagram_view;
+#[path = "library_view.rs"]
+mod library_view;
 #[path = "pages.rs"]
 mod pages;
 pub(crate) use diagram_view::DiagramCache;
@@ -264,7 +266,44 @@ fn text(t: impl Into<String>, n: f32, ink: u32) -> Div {
         .text_color(rgb(ink))
         .child(Into::<String>::into(t))
 }
+struct Hint(String, usize);
+impl Render for Hint {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (_, _, surface, ink, _, accent, _) = PALETTES[self.1];
+        text(&self.0, 14., ink)
+            .max_w(px(460.))
+            .p_2()
+            .rounded_lg()
+            .bg(rgb(surface))
+            .border_1()
+            .border_color(rgb(accent))
+    }
+}
+
 impl Reader {
+    fn remove_recent_button(
+        &self,
+        cx: &Context<Self>,
+        path: &std::path::Path,
+        index: usize,
+    ) -> impl IntoElement + use<> {
+        let theme = self.s.theme;
+        let path = path.to_owned();
+        let (_, _, _, ink, muted, _, soft) = PALETTES[theme];
+        row()
+            .id(("remove-recent", index))
+            .size(px(36.))
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .child(icon("x", muted, 17.))
+            .hover(move |d| d.bg(rgb(soft)).border_1().border_color(rgb(ink)))
+            .tooltip(move |_, cx| {
+                cx.new(|_| Hint("Remove from recent papers".into(), theme))
+                    .into()
+            })
+            .on_click(cx.listener(move |r, _, _, cx| r.action(Cmd::RemoveRecent(path.clone()), cx)))
+    }
     fn btn(
         &self,
         cx: &Context<Self>,
@@ -310,6 +349,17 @@ impl Reader {
             || (matches!(a, Cmd::Jump(_)) && label.starts_with("Page "));
         // Keep document titles, model names and quiz answers verbatim.
         let (glyph, trailing, caption) = match label.as_str() {
+            s if matches!(a, Cmd::Section("Sort" | "Page")) => (
+                Some(
+                    if matches!(a, Cmd::Section(key) if self.section == Some(key)) {
+                        "chevron-up"
+                    } else {
+                        "chevron-down"
+                    },
+                ),
+                true,
+                s,
+            ),
             s if resume => (Some("play"), false, s),
             s if item && !matches!(a, Cmd::Jump(_)) => (None, false, s),
             "+" => (Some("plus"), false, ""),
@@ -643,96 +693,22 @@ impl Reader {
                 .child(self.btn(cx, "Unlock", Go, true));
         }
         if self.panel == Panel::Library {
-            let q = self.edit.trim().to_lowercase();
-            let matches: Vec<_> = self
-                .papers
-                .iter()
-                .filter(|p| {
-                    p.file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .to_lowercase()
-                        .contains(&q)
-                })
-                .collect();
-            let intro = col()
-                .rounded(px(36.))
-                .bg(rgb(TINT[self.s.theme]))
-                .p_6()
-                .child(
-                    row()
-                        .justify_between()
-                        .child(text(format!("{} papers", matches.len()), 38., ink))
-                        .child(self.btn(cx, "Change folder", Folder, false)),
-                )
-                .child(text(
-                    "Type part of a title. Enter opens the first result shown.",
-                    15.,
-                    muted,
-                ))
-                .child(self.edit_field(cx));
-            body = body.gap_1().child(intro.mb_3());
-            if let Some(folder) = &self.s.library {
-                body =
-                    body.child(text(folder.display().to_string(), 14., muted).whitespace_normal());
-            }
-            if matches.is_empty() {
-                return body.child(text(
-                    if q.is_empty() {
-                        "No PDFs available. Try another folder."
-                    } else {
-                        "No matching papers. Try a shorter title."
-                    },
-                    16.,
-                    ink,
-                ));
-            }
-            let mut pages = row();
-            if self.offset > 0 {
-                pages = pages.child(self.btn(
-                    cx,
-                    "← Previous 40",
-                    Browse(self.offset.saturating_sub(40)),
-                    false,
-                ))
-            }
-            if matches.len() > 40 {
-                pages = pages.child(text(
-                    format!(
-                        "{}–{} of {}",
-                        self.offset + 1,
-                        (self.offset + 40).min(matches.len()),
-                        matches.len()
-                    ),
-                    15.,
-                    muted,
-                ))
-            }
-            if self.offset + 40 < matches.len() {
-                pages = pages.child(self.btn(cx, "Next 40 →", Browse(self.offset + 40), false))
-            }
-            if matches.len() > 40 {
-                body = body.child(pages)
-            }
-            for path in matches.iter().skip(self.offset).take(40) {
-                body = body.child(
-                    self.btn(
-                        cx,
-                        path.file_stem()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned(),
-                        File((*path).clone()),
-                        false,
-                    ),
-                )
-            }
-            if self.offset + 40 < matches.len() {
-                body = body.child(self.btn(cx, "Next 40 →", Browse(self.offset + 40), false))
-            }
-            return body;
+            return body.child(self.library_view(cx, width));
         }
         if self.book.is_none() || self.panel == Panel::Recent {
+            let theme = self.s.theme;
+            if self.removed.is_some() {
+                body = body.child(
+                    row()
+                        .justify_between()
+                        .child(text(
+                            "Removed from recent papers. Your PDF and notes are saved.",
+                            14.,
+                            muted,
+                        ))
+                        .child(self.btn(cx, "Undo", UndoRecent, false)),
+                );
+            }
             if self.panel == Panel::Recent {
                 body = body.child(text("Recent papers", 28., ink));
                 if self.s.recent.is_empty() {
@@ -745,18 +721,31 @@ impl Reader {
                     .rounded(px(28.))
                     .bg(rgb(TINT[self.s.theme]));
                 if let Some(path) = self.s.recent.first() {
-                    let title = path.file_stem().unwrap_or_default().to_string_lossy();
+                    let title = path
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
                     card = card
                         .child(
-                            text("Continue reading", 16., accent)
-                                .font_weight(gpui::FontWeight::SEMIBOLD),
+                            row()
+                                .justify_between()
+                                .child(
+                                    text("Continue reading", 16., accent)
+                                        .font_weight(gpui::FontWeight::SEMIBOLD),
+                                )
+                                .child(self.remove_recent_button(cx, path, 0)),
                         )
                         .child(
-                            text(title, if width < px(760.) { 23. } else { 26. }, ink)
+                            text(&title, if width < px(760.) { 23. } else { 26. }, ink)
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .line_height(px(34.))
                                 .w_full()
-                                .line_clamp(3),
+                                .truncate()
+                                .id("latest-title")
+                                .tooltip(move |_, cx| {
+                                    cx.new(|_| Hint(title.clone(), theme)).into()
+                                }),
                         );
                     if let Some(place) = self.s.recent_places.get(path) {
                         card = card.child(metadata(place.label(), 14., muted));
@@ -818,32 +807,51 @@ impl Reader {
                     } else {
                         File(path.clone())
                     };
+                    let full = path
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
                     let mut title = col().gap_1().min_w(px(0.)).flex_1().child(
-                        text(
-                            path.file_stem().unwrap_or_default().to_string_lossy(),
-                            17.,
-                            ink,
-                        )
-                        .line_clamp(2),
+                        text(&full, 17., ink)
+                            // Account for both actions, row padding and the open indicator
+                            // before GPUI measures the ellipsis inside this flexible row.
+                            .w(width - px(if same { 162. } else { 114. }))
+                            .truncate(),
                     );
                     if let Some(place) = self.s.recent_places.get(path) {
                         title = title.child(metadata(place.label(), 14., muted));
                     }
-                    body = body.child(
-                        row()
-                            .id(("recent", index))
-                            .w_full()
-                            .flex_nowrap()
-                            .p_4()
-                            .rounded(px(18.))
-                            .bg(rgb(PALETTES[self.s.theme].2))
-                            .cursor_pointer()
-                            .hover(move |d| d.bg(rgb(soft)))
-                            .child(title)
-                            .when(same, |d| d.child(text("Open", 14., accent)))
-                            .child(icon("chevron-right", accent, 18.))
-                            .on_click(cx.listener(move |r, _, _, cx| r.action(action.clone(), cx))),
-                    );
+                    body =
+                        body.child(
+                            row()
+                                .w_full()
+                                .flex_nowrap()
+                                .pr_2()
+                                .rounded(px(18.))
+                                .bg(rgb(PALETTES[self.s.theme].2))
+                                .child(
+                                    row()
+                                        .id(("recent", index))
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .flex_nowrap()
+                                        .p_4()
+                                        .rounded(px(18.))
+                                        .cursor_pointer()
+                                        .hover(move |d| d.bg(rgb(soft)))
+                                        .tooltip(move |_, cx| {
+                                            cx.new(|_| Hint(full.clone(), theme)).into()
+                                        })
+                                        .child(title)
+                                        .when(same, |d| d.child(text("Open", 14., accent)))
+                                        .child(icon("chevron-right", accent, 18.))
+                                        .on_click(cx.listener(move |r, _, _, cx| {
+                                            r.action(action.clone(), cx)
+                                        })),
+                                )
+                                .child(self.remove_recent_button(cx, path, index)),
+                        );
                 }
                 if !home {
                     body = body.child(
@@ -1414,6 +1422,8 @@ impl Render for Reader {
                     self.tutor.history.len(),
                     self.tutor.section
                 ),
+                Panel::Library =>
+                    format!("{:?}-{:?}-{}", self.section, self.library_sort(), self.edit),
                 Panel::Map => self.offset.to_string(),
                 Panel::Split => self.word.to_string(),
                 Panel::More | Panel::Settings => format!("{:?}", self.section),

@@ -154,6 +154,7 @@ impl Reader {
             _ => return,
         }
         if changed && self.panel == Panel::Library {
+            self.section = None;
             self.offset = 0;
         }
         cx.notify();

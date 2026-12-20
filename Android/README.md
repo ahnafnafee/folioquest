@@ -22,7 +22,7 @@ Back and Next move through the paper. **More → Break it down** shows one phras
 
 **Resume** opens your last paper. **Recent papers** shows where you stopped in each offline PDF. Tap a title to continue. The phone keeps up to eight PDFs in private app storage, up to 512 MiB total and 256 MiB per file. Your previous offline PDF carries over when you update. Older copies drop off first when space runs out. Reopening the same PDF restores your position even if you renamed it.
 
-Tap the **×** beside a title to remove its offline copy and position, or choose **Clear recent papers** to remove every listed copy and its position. Both actions ask for confirmation. The originals stay untouched. This version has no password prompt, OCR or PC progress synchronization.
+Tap the **×** beside a title to remove its offline copy, or choose **Clear recent papers** to remove every listed copy. Both actions ask for confirmation. Your original PDFs and saved positions stay intact. Reopen the same PDF to resume. This version has no password prompt, OCR or PC progress synchronization.
 
 ## Optional explanations
 
@@ -33,6 +33,8 @@ Use **Set up** or **Options → Model** to enter an OpenAI-compatible API base, 
 Only tapping **Ask** sends the selected text, context and question to the configured endpoint. For figures and tables, **Explain the text** uses available caption and reference text. The model receives no page images. Check its answers against the original. Large context requests are limited to 400,000 characters.
 
 ## PC library
+
+The library shows 24 papers per page. Tap the page count to jump to a page. Tap the sort field to choose a paper number, title, first author, publication year or venue when available. The arrow reverses the order. Search includes filenames and citation details. Search starts with relevance and remembers its sort separately from browsing.
 
 Start the FolioQuest library bridge on your PC. Choose one route.
 

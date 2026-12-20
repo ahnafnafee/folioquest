@@ -120,8 +120,8 @@ jobs:
           fi
           python3 tests/launcher.py
           mkdir -p build/check
-          javac -encoding UTF-8 -d build/check -cp "$jar" src/{Library,Passages,Figures,Model,Palette,RecentPapers}.java tests/{Pairing,Passages,Figures,Model,Palette,History}Test.java
-          for suite in Pairing Passages Figures Model Palette History; do
+          javac -encoding UTF-8 -d build/check -cp "$jar" src/{Library,Passages,Figures,Model,Palette,RecentPapers,Catalog}.java tests/{Pairing,Passages,Figures,Model,Palette,History,Catalog}Test.java
+          for suite in Pairing Passages Figures Model Palette History Catalog; do
             java -cp "build/check:$jar" "app.folioquest.reader.${suite}Test"
           done
       - name: Build unsigned APK

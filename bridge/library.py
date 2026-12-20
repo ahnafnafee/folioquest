@@ -24,6 +24,7 @@ TAILNET = ipaddress.ip_network("100.64.0.0/10")
 STATE = Path(os.environ["LOCALAPPDATA"]) / "FolioQuest"
 KEY = STATE / "library-token.dpapi"
 STOP = STATE / "library.stop"
+CITATION_LIMIT = 2 * 1024 * 1024
 
 
 def trusted_address(value):
@@ -105,16 +106,76 @@ def papers(root):
     return entries
 
 
+def citation_map(root, *parts):
+    """Read only a known metadata file, checking each path component first."""
+    try:
+        path = root
+        if root.is_symlink() or root.is_junction():
+            return {}
+        for part in parts:
+            path = path / part
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode) or path.is_junction():
+                return {}
+        if not stat.S_ISREG(info.st_mode) or info.st_size > CITATION_LIMIT:
+            return {}
+        with path.open("rb") as stream:
+            if not os.path.samestat(info, os.fstat(stream.fileno())):
+                return {}
+            data = stream.read(CITATION_LIMIT + 1)
+        if len(data) <= CITATION_LIMIT:
+            value = json.loads(data.decode("utf-8-sig"))
+            if isinstance(value, dict):
+                return value
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
+
+
+def citation_fields(row):
+    fields = {}
+    if isinstance(row, dict):
+        for key, limit in (("title", 512), ("author", 256), ("venue", 256)):
+            text = row.get(key)
+            if isinstance(text, str):
+                text = " ".join(text[:limit].split())
+                if text and not re.search(r"[\\\x00-\x1f\ud800-\udfff]|^(?:/|file:)|[A-Za-z]:/", text):
+                    fields["citation_title" if key == "title" else key] = text
+        year = row.get("year")
+        if type(year) is int and 1000 <= year <= 9999:
+            fields["year"] = year
+    return fields
+
+
 def listing(entries):
     def order(pair):
         name = pair[1][0].name
         prefix = re.match(r"[0-9]{1,12}", name)
         return (int(prefix[0]) if prefix else float("inf"), name.casefold())
 
-    return json.dumps({"papers": [
-        {"id": ident, "title": path.stem, "size": info.st_size}
-        for ident, (path, info) in sorted(entries.items(), key=order)
-    ]}).encode("utf-8")
+    if not entries:
+        return b'{"papers":[]}'
+    root = next(iter(entries.values()))[0].parent
+    # The server already canonicalizes the selected root before enumerating entries.
+    digest = hashlib.sha256(json.dumps({"root": str(root)}, sort_keys=True).encode()).hexdigest()[:12]
+    local = ("_kb_build", "paper_library")
+    sources = [
+        citation_map(root, *local, "verified-citations.json"),
+        citation_map(root, *local, "index", "citations.json").get("papers"),
+        citation_map(STATE.parent, "Paper Library Preview", digest,
+                     "index", "citations.json").get("papers"),
+    ]
+    result = []
+    for ident, (path, info) in sorted(entries.items(), key=order):
+        item = {"id": ident, "title": path.stem, "size": info.st_size}
+        prefix = re.match(r"[0-9]{1,9}(?![0-9])", path.stem)
+        if prefix:
+            item["number"] = int(prefix[0])
+        for records in sources:
+            if isinstance(records, dict):
+                item.update(citation_fields(records.get(path.name)))
+        result.append(item)
+    return json.dumps({"papers": result}).encode("utf-8")
 
 
 class Handler(BaseHTTPRequestHandler):

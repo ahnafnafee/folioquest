@@ -6,6 +6,7 @@ mod export;
 mod field;
 mod history;
 mod icons;
+mod library;
 mod model;
 mod pdf;
 mod providers;
@@ -53,6 +54,7 @@ enum Action {
     ResumeOrigin,
     Home,
     Browse(usize),
+    SortLibrary(library::Sort),
     Folder,
     Library,
     Restart,
@@ -79,6 +81,8 @@ enum Action {
     Ocr(bool),
     UndoOcr,
     Forget,
+    RemoveRecent(PathBuf),
+    UndoRecent,
     SavePlace,
     Reset,
 }
@@ -98,7 +102,8 @@ struct Reader {
     #[cfg(windows)]
     window_icon: windows_icon::WindowIcon,
     offset: usize,
-    papers: Vec<PathBuf>,
+    papers: Vec<library::Paper>,
+    removed: Option<history::Removed>,
     focus: FocusHandle,
     book: Option<Book>,
     s: Settings,
@@ -184,6 +189,7 @@ impl Reader {
             window_icon: Default::default(),
             offset: 0,
             papers: vec![],
+            removed: None,
             focus,
             book: None,
             s,
@@ -252,6 +258,7 @@ impl Reader {
  b.journal.at=abstract_start(&b.ps).unwrap_or(0);b.journal.start=b.journal.at;
  }
  r.s.opened(&b.path);
+ r.removed=None;
  let missing=b.ps.iter().filter(|p|p.blank).count();
  if missing>0 && !b.current().blank {r.status=format!("{missing} page(s) without text. Use More → Source for OCR.")}
  (r.zoom,r.return_at)=b.journal.resume_view(b.ps.len());
@@ -274,7 +281,7 @@ impl Reader {
  }).detach();
     }
     fn library(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
-        match papers(&dir) {
+        match library::papers(&dir) {
             Ok(paths) => {
                 self.offset = 0;
                 self.papers = paths;
@@ -528,7 +535,21 @@ impl Reader {
                 cx.notify();
                 return;
             }
-            Browse(offset) => self.offset = offset,
+            Browse(offset) => {
+                if self.panel == Panel::Library {
+                    self.section = None;
+                }
+                self.offset = offset;
+            }
+            SortLibrary(sort) => {
+                if self.edit.trim().is_empty() {
+                    self.s.library_sort = sort;
+                } else {
+                    self.s.search_sort = sort;
+                }
+                self.section = None;
+                self.offset = 0;
+            }
             Library => {
                 if let Some(dir) = self.s.library.clone() {
                     self.library(dir, cx)
@@ -555,9 +576,16 @@ impl Reader {
                 self.section = (self.section != Some(key)).then_some(key);
             }
             Forget => {
+                self.removed = None;
                 self.s.forget_history();
                 self.status =
                     "Recent list cleared. Your saved places and notes are still available.".into();
+            }
+            RemoveRecent(path) => self.removed = self.s.remove_recent(&path),
+            UndoRecent => {
+                if let Some(item) = self.removed.take() {
+                    self.s.restore_recent(item);
+                }
             }
             SavePlace => {
                 if let Some(b) = &self.book {
@@ -864,7 +892,7 @@ impl Reader {
             }
             "escape" if self.panel == Panel::Explain => self.explanation_back().1,
             "escape"
-                if matches!(self.panel, Panel::Settings | Panel::More)
+                if matches!(self.panel, Panel::Settings | Panel::More | Panel::Library)
                     && self.section.is_some() =>
             {
                 Action::Section(self.section.unwrap())
@@ -910,23 +938,17 @@ impl Reader {
                     self.explanation_back().1
                 }
             }
+            "pageup" if self.panel == Panel::Library => {
+                Action::Browse(self.offset.saturating_sub(library::PAGE))
+            }
+            "pagedown" if self.panel == Panel::Library => {
+                let next = self.offset + library::PAGE;
+                if next >= self.library_results().len() { return; }
+                Action::Browse(next)
+            }
             "enter" if self.panel == Panel::Library => {
-                let q = self.edit.to_lowercase();
-                let Some(path) = self
-                    .papers
-                    .iter()
-                    .filter(|p| {
-                        p.file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .to_lowercase()
-                            .contains(&q)
-                    })
-                    .nth(self.offset)
-                else {
-                    return;
-                };
-                Action::File(path.clone())
+                let Some(paper) = self.library_results().get(self.offset).copied() else { return; };
+                Action::File(paper.path.clone())
             }
             "enter" if editing => Action::Go,
             _ if editing => {

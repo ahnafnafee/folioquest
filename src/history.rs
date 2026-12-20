@@ -1,7 +1,30 @@
 use crate::{book::Book, model::*, system};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+pub(crate) struct Removed {
+    index: usize,
+    path: PathBuf,
+    place: Option<SavedPlace>,
+}
 
 impl Settings {
+    pub(crate) fn remove_recent(&mut self, path: &Path) -> Option<Removed> {
+        let index = self.recent.iter().position(|p| p == path)?;
+        Some(Removed {
+            index,
+            path: self.recent.remove(index),
+            place: self.recent_places.remove(path),
+        })
+    }
+
+    pub(crate) fn restore_recent(&mut self, item: Removed) {
+        if let Some(place) = item.place {
+            self.recent_places.insert(item.path.clone(), place);
+        }
+        self.recent
+            .insert(item.index.min(self.recent.len()), item.path);
+    }
+
     pub(crate) fn opened(&mut self, path: &Path) {
         self.recent.retain(|p| p != path);
         self.recent.insert(0, path.to_owned());
@@ -77,6 +100,23 @@ mod tests {
             passage: 42,
             passages: 300,
         }
+    }
+
+    #[test]
+    fn remove_and_undo_retains_order_and_suppresses_autosave() {
+        let mut s = Settings::default();
+        let first = Path::new("first.pdf");
+        let second = Path::new("second.pdf");
+        s.opened(first);
+        s.opened(second);
+        s.update_place(second, sample(7));
+        let item = s.remove_recent(second).unwrap();
+        s.update_place(second, sample(8));
+        assert_eq!(s.recent, [first.to_owned()]);
+        assert!(!s.recent_places.contains_key(second));
+        s.restore_recent(item);
+        assert_eq!(s.recent, [second.to_owned(), first.to_owned()]);
+        assert_eq!(s.recent_places[second], sample(7));
     }
 
     #[test]

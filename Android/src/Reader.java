@@ -19,7 +19,6 @@ import java.security.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.regex.*;
-import org.json.*;
 import com.google.mlkit.vision.barcode.common.Barcode;
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions;
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
@@ -43,7 +42,7 @@ public final class Reader extends Activity {
     String draft="";
     boolean compared;
     List<String> passages;
-    JSONArray papers;
+    Catalog papers;
     Library library;
     boolean source;
     File file;
@@ -118,11 +117,14 @@ public final class Reader extends Activity {
         b.setBackgroundTintList(null);
         b.setTextSize(16);b.setTextColor(primary?palette.onAccent:palette.accent);
         b.setTypeface(Typeface.create(font,650,false));
-        b.setBackground(new android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf((primary?palette.onAccent:palette.accent)&0xffffff|0x18000000),
-            shape(primary?palette.accent:palette.soft,32),shape(Color.WHITE,32)));
+        b.setBackground(buttonBackground(primary));
         b.setPadding(dp(12),dp(10),dp(12),dp(10));b.setMinimumHeight(dp(50));
         b.setOnClickListener(v->click.run());return b;
+    }
+    android.graphics.drawable.RippleDrawable buttonBackground(boolean primary){
+        return new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf((primary?palette.onAccent:palette.accent)&0xffffff|0x18000000),
+            shape(primary?palette.accent:palette.soft,32),shape(Color.WHITE,32));
     }
     void action(LinearLayout parent,String name,int icon,boolean primary,Runnable click){
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(FILL,WRAP);
@@ -472,43 +474,12 @@ public final class Reader extends Activity {
     void connect(String link){
         work("Loading titles…",()->{
             Library l=new Library(link,(getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)!=0);
-            JSONArray rows=l.list();
+            Catalog rows=LibraryView.parse(l.list());
+            LibraryView.restore(this,rows,libraryQuery);
             return ()->{library=l;papers=rows;prefs.edit().putString("pair",link).apply();list();};
         });
     }
-    void list(){
-        start("library",papers.length()+" papers");
-        EditText search=new EditText(this);search.setSingleLine();search.setHint("Search titles");search.setHintTextColor(palette.muted);
-        styleField(search);root.addView(search);
-        ListView list=new ListView(this);
-        ArrayList<JSONObject> hits=new ArrayList<>();
-        ArrayAdapter<JSONObject> adapter=new ArrayAdapter<JSONObject>(this,android.R.layout.simple_list_item_1,hits){
-            @Override public View getView(int i,View recycled,ViewGroup p){
-                TextView t=text(hits.get(i).optString("title"),17,palette.ink,true);
-                t.setMinimumHeight(dp(48));t.setBackground(shape(palette.soft,12));t.setPadding(dp(14),dp(16),dp(14),dp(16));return t;
-            }};
-        list.setAdapter(adapter);list.setDividerHeight(dp(4));
-        list.setOnItemClickListener((p,v,i,id)->{
-            JSONObject row=hits.get(i);open(null,row.optString("id"),row.optString("title"));
-        });
-        root.addView(list,new LinearLayout.LayoutParams(FILL,0,1));
-        TextView empty=text(papers.length()==0?"No papers are available.":"No matching papers. Try a shorter title.",17,palette.muted,false);
-        root.addView(empty,new LinearLayout.LayoutParams(FILL,0,1));list.setEmptyView(empty);
-        search.addTextChangedListener(new TextWatcher(){
-            public void beforeTextChanged(CharSequence s,int a,int b,int c){}
-            public void onTextChanged(CharSequence s,int a,int b,int c){}
-            public void afterTextChanged(Editable s){
-                libraryQuery=s.toString();
-                hits.clear();String q=s.toString().toLowerCase(Locale.ROOT);
-                for(int i=0;i<papers.length();i++){
-                    JSONObject row=papers.optJSONObject(i);
-                    if(row!=null&&row.optString("title").toLowerCase(Locale.ROOT).contains(q))hits.add(row);
-                }
-                adapter.notifyDataSetChanged();
-            }});
-        search.setText(libraryQuery);search.setSelection(search.length());
-        action(root,"Refresh",R.drawable.ic_refresh,false,()->connect(prefs.getString("pair","")));
-    }
+    void list(){new LibraryView(this,papers);}
     RecentPapers history(){
         return new RecentPapers(getFilesDir(),prefs.getString("key",""),prefs.getString("recent",""));
     }
@@ -575,7 +546,7 @@ public final class Reader extends Activity {
         LinearLayout panel=stack(18);panel.setBackground(shape(palette.paper,28));
         panel.addView(text(id==null?"Clear all recent papers?":"Remove this paper?",22,palette.ink,true));
         if(id!=null)panel.addView(text(paperName(id),17,palette.ink,false));
-        panel.addView(text("This deletes offline copies and saved positions from this phone. Original PDFs stay where they are.",16,palette.muted,false));
+        panel.addView(text("This removes the offline "+(id==null?"copies":"copy")+" from your phone. Your reading position stays saved if you reopen the same PDF.",16,palette.muted,false));
         d.setOnCancelListener(v->recentMenu());
         action(panel,"Cancel",R.drawable.ic_back,true,d::cancel);
         action(panel,id==null?"Clear all":"Remove",R.drawable.ic_x,false,()->{
@@ -584,7 +555,7 @@ public final class Reader extends Activity {
             for(String target:new ArrayList<>(h.keys)){
                 if(id!=null&&!target.equals(id))continue;
                 if(!h.removeCopy(target)){notice("Could not remove an offline copy.");continue;}
-                for(String field:new String[]{"title","page","count","pos","part","source"})editor.remove(target+field);
+                editor.remove(target+"title");
             }
             saveHistory(h,editor);d.dismiss();home();
             if(!h.keys.isEmpty())recentMenu();

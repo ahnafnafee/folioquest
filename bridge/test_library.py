@@ -5,6 +5,8 @@ import secrets
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
+import hashlib
 
 import library as lib
 
@@ -14,6 +16,10 @@ class BridgeTest(unittest.TestCase):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.root = Path(t.name).resolve()
+        self.state = self.root / "profile" / "FolioQuest"
+        state_patch = patch.object(lib, "STATE", self.state)
+        state_patch.start()
+        self.addCleanup(state_patch.stop)
         self.s = lib.ThreadingHTTPServer(("127.0.0.1", 0), lib.Handler)
         self.s.library = self.root
         self.s.secret = secrets.token_urlsafe(32).encode()
@@ -68,6 +74,43 @@ class BridgeTest(unittest.TestCase):
         except OSError:
             self.skipTest("Creating Windows symlinks requires Developer Mode")
         self.assertEqual(json.loads(self.fetch()[1])["papers"], [])
+
+    def test_metadata(self):
+        name = "003. Example.pdf"
+        (self.root / name).write_bytes(b"%PDF-1")
+        base = self.root / "_kb_build" / "paper_library"
+        index = base / "index" / "citations.json"
+        index.parent.mkdir(parents=True)
+        fallback = {"author": "Alice", "year": 1999, "venue": "Journal", "private": "secret"}
+        (base / "verified-citations.json").write_text(json.dumps({name: fallback}))
+        index.write_text(json.dumps({"papers": {name: {"title": "Indexed", "year": 2001}}}))
+        digest = hashlib.sha256(json.dumps({"root": str(self.root)}, sort_keys=True).encode()).hexdigest()[:12]
+        preview = self.state.parent / "Paper Library Preview" / digest / "index" / "citations.json"
+        preview.parent.mkdir(parents=True)
+        preview.write_text(json.dumps({"papers": {name: {"title": "Latest", "path": "secret"}}}))
+        item = json.loads(self.fetch()[1])["papers"][0]
+        self.assertEqual(item, {"id": item["id"], "title": "003. Example", "size": 6,
+                               "citation_title": "Latest", "author": "Alice", "year": 2001,
+                               "number": 3, "venue": "Journal"})
+        preview.write_text("not valid json")
+        self.assertEqual(json.loads(self.fetch()[1])["papers"][0]["citation_title"], "Indexed")
+        index.write_bytes(b" " * lib.CITATION_LIMIT + b"{}")
+        self.assertEqual(json.loads(self.fetch()[1])["papers"][0]["year"], 1999)
+        self.assertEqual(lib.citation_fields({"year": True, "title": "/private/path",
+            "author": "a" * 333, "venue": ["bad"]}), {"author": "a" * 256})
+
+    def test_metadata_links(self):
+        (self.root / "File.pdf").touch()
+        base = self.root / "_kb_build" / "paper_library"
+        base.mkdir(parents=True)
+        (self.root / "citations.json").write_text(json.dumps({"papers": {"File.pdf": {"title": "secret"}}}))
+        try:
+            (base / "index").symlink_to(self.root, target_is_directory=True)
+            (base / "verified-citations.json").symlink_to(self.root / "citations.json")
+        except OSError:
+            self.skipTest("Creating Windows symlinks requires Developer Mode")
+        item = json.loads(self.fetch()[1])["papers"][0]
+        self.assertEqual(set(item), {"id", "title", "size"})
 
     def test_addresses(self):
         self.assertEqual(lib.trusted_address("100.64.0.1"), "100.64.0.1")
