@@ -824,7 +824,7 @@ public final class Reader extends Activity {
         controls.setGravity(Gravity.CENTER);
         controls.setOrientation(LinearLayout.HORIZONTAL);
         if(last!=null){
-            TextView cue=text(Learned.cue(last,text),15,palette.accent,false);
+            TextView cue=text(Ask.recapLabel(this)+" · "+Learned.cue(last,text),15,palette.accent,false);
             cue.setSingleLine();cue.setEllipsize(TextUtils.TruncateAt.END);
             cue.setGravity(Gravity.CENTER_VERTICAL);cue.setMinimumHeight(dp(48));
             cue.setPadding(dp(8),0,dp(8),0);

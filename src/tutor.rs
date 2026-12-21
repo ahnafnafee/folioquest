@@ -104,6 +104,28 @@ fn progressive_sections_keep_the_answer_and_never_push_history() {
     assert!(t.history.is_empty());
 }
 
+fn recap_prompt(book: &crate::book::Book) -> String {
+    let at = book.journal.at;
+    let earlier = book.journal.prior_idea(&book.ps).or_else(|| {
+        (0..at).rev().find(|&i| {
+            let p = &book.ps[i];
+            !p.printed() && !p.blank && !p.text.trim().is_empty()
+        })
+    });
+    let context = earlier
+        .map(|i| {
+            let p = &book.ps[i];
+            format!("Page {}: {}", p.page + 1, p.text)
+        })
+        .unwrap_or_default();
+    let p = book.current();
+    format!(
+        "Resume reading after a distraction. Return exactly two short sentences separated by |||, at most 36 words total. First, summarize the earlier idea in everyday words. Second, show what the current passage adds, using one concrete detail. If the topic changes, name the shift without inventing a link. If earlier text is missing, give only the current idea. Preserve uncertainty. No headings, quiz, preamble or copied sentences.\nEarlier excerpt: {context}\nCurrent excerpt on page {}: {}",
+        p.page + 1,
+        p.text
+    )
+}
+
 impl Reader {
     pub fn tutor_action(&mut self, c: Command, tx: &mut Tx) {
         use Command::*;
@@ -406,23 +428,27 @@ impl Reader {
                         return;
                     }
                     let Some(book) = book else { return };
-                    let input = Input::for_book(book, cfg, t);
-                    if t.diagram {
-                        let Some(d) = book.diagram() else {
-                            t.error = "Diagram unavailable. Reopen it.".into();
-                            return;
-                        };
-                        Some(diagram_prompt(
-                            cfg,
-                            &input,
-                            &t.question,
-                            d.page,
-                            &d.label,
-                            &d.caption,
-                            with_image,
-                        ))
+                    if self.panel == Panel::Recap {
+                        Some(recap_prompt(book))
                     } else {
-                        Some(input.prompt(cfg, &t.question))
+                        let input = Input::for_book(book, cfg, t);
+                        if t.diagram {
+                            let Some(d) = book.diagram() else {
+                                t.error = "Diagram unavailable. Reopen it.".into();
+                                return;
+                            };
+                            Some(diagram_prompt(
+                                cfg,
+                                &input,
+                                &t.question,
+                                d.page,
+                                &d.label,
+                                &d.caption,
+                                with_image,
+                            ))
+                        } else {
+                            Some(input.prompt(cfg, &t.question))
+                        }
                     }
                 } else {
                     None
@@ -533,6 +559,10 @@ fn recap_keeps_the_current_reading_location() {
     book.ps[1].text = "Current passage".into();
     book.journal.toggle_understood();
     book.journal.at = 1;
+    let prompt = recap_prompt(book);
+    assert!(prompt.contains("Current passage"));
+    assert!(prompt.contains(&book.ps[0].text));
+    reader.s.explainer = Config::default();
     reader.s.mode = 3;
     let mut rt = Runtime::new(
         reader,

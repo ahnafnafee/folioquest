@@ -477,6 +477,9 @@ impl Reader {
             return;
         }
         self.panel = p;
+        if p == Panel::Recap && !self.s.explainer.model().is_empty() {
+            self.tutor_action(tutor::Command::Send, cx);
+        }
         if p == Panel::Map {
             self.offset = self
                 .book
@@ -1055,7 +1058,7 @@ impl Reader {
         ) || self.tutor.field.is_some()
             || (self.panel == Panel::Recall && !self.visible);
         let a = match key.as_str() {
-            "escape" if self.tutor.cancel.is_some() => Action::Tutor(tutor::Command::Cancel),
+            "escape" if self.tutor.cancel.is_some() && self.panel != Panel::Recap => Action::Tutor(tutor::Command::Cancel),
             "escape"
                 if matches!(self.panel, Panel::Providers | Panel::Models)
                     || self.tutor.field.is_some() =>

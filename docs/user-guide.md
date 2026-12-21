@@ -47,7 +47,7 @@ Android keeps up to eight private offline copies within 512 MiB. Use **Recent pa
 
 Tap **Got it** when an idea clicks. The reader saves it with this paper and leaves you on the same passage. Tap again to undo. As you keep reading, use the short cue to bring that idea back alongside the new passage. A shared term is a hint about what to look for, not evidence that the authors made a particular claim.
 
-**Recap** works offline. Use it after an interruption to revisit an earlier idea without moving your reading position. You can keep reading without marking anything or answering questions.
+**AI recap** asks your selected model for two short sentences. **Earlier** reminds you of your last **Got it** idea, or the previous passage if you have no earlier mark. **Now** explains what the current passage adds. Tapping the recap or its idea cue sends those excerpts to the selected model, which may run remotely. Your notes and the rest of the PDF stay out of this request. If the model is unavailable, you get short local excerpts. Returning to the reader keeps your place. You can keep reading without marking anything or answering questions.
 
 ## Annotate a selection
 
@@ -70,7 +70,7 @@ Drag across words on Windows and choose **Explain selection** or press **E**. Pr
 
 ## Optional explanations
 
-Choose **Recap** to revisit earlier passages locally. Press **E** to explain the current passage, or press **D** and then **E** to focus on one part. Choose **Ask** to send the displayed context. You can add your own question first. Use **Settings → Models** to configure a provider separately.
+Choose **AI recap** for a brief reminder or **Recap** for local excerpts when no model is configured. Press **E** to explain the current passage, or press **D** and then **E** to focus on one part. Choose **Ask** to send the displayed context. You can add your own question first. Use **Settings → Models** to configure a provider separately.
 
 Build up shows one step at a time. Use **Next step** and **Previous step** or the arrow keys to move within an answer. **Back** or **Esc** returns to the prior explanation or the reading view that opened it. If a model ignores the requested format, read the plain response and check it against the original.
 

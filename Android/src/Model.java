@@ -124,7 +124,10 @@ final class Model {
         if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Ask requires a background worker.");
         if(task<0||task>=TASKS.length||target.trim().isEmpty())throw new IOException("Choose a passage and task.");
         String prompt=prompt(file,page,pos,target,scope,question,original);
-        String system=instructions(task);
+        return complete(instructions(task),prompt);
+    }
+    String complete(String system,String prompt)throws IOException {
+        checkSize(prompt.length());
         try{
             JSONArray messages=new JSONArray()
                 .put(new JSONObject().put("role","system").put("content",system))

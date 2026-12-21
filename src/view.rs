@@ -461,6 +461,7 @@ impl Reader {
         }else{
             format!("Last idea · {}",shorten(&previous.text.split_whitespace().collect::<Vec<_>>().join(" "),72))
         };
+        let label=if self.s.explainer.model().is_empty(){label}else{format!("AI recap · {label}")};
         control(rune::row().key("idea-cue").items_center().gap(6.).py(8.).px(12.).min_h(40.)
             .radius(16.).hover_fill(rgb(soft))
             .child(text(&label,15.,accent).min_w(0.).truncate())
@@ -1110,23 +1111,28 @@ impl Reader {
  }
  Panel::Recap=>{
  body=body.child(text("Recap",26.,ink).key("recap-heading"));
- if let Some(index)=j.prior_idea(&b.ps){
- let prev=&b.ps[index];
- body=body.child(metadata(format!("Last idea   ·   Page {}",prev.page+1),14.,accent))
- .child(self.passage_at_width(&prev.text,muted,width));
- if let Some(term)=shared_idea(&prev.text,&p.text){
- body=body.child(text(format!("Shared idea · {term}"),16.,accent));
+ let t=&self.tutor;
+ if t.cancel.is_some(){
+ body=body.child(text("Connecting the two ideas…",18.,muted));
+ }else if !t.answer.trim().is_empty(){
+ let mut parts=t.answer.split("|||").map(str::trim).filter(|x|!x.is_empty());
+ let first=parts.next().unwrap_or_default();
+ let second=parts.next();
+ if second.is_some(){
+ body=body.child(metadata("Earlier",15.,accent)).child(self.passage_at_width(first,muted,width));
  }
+ body=body.child(metadata("Now",15.,accent)).child(self.passage_at_width(second.unwrap_or(first),ink,width));
  }else{
- let previous=b.ps[..i].iter().rev().filter(|p|!p.printed()&&!p.blank&&!p.text.trim().is_empty()).take(2).collect::<Vec<_>>();
- if previous.is_empty(){body=body.child(text("You’re at the first passage.",16.,muted))}
- for prev in previous.into_iter().rev(){
- body=body.child(metadata(format!("Earlier   ·   Page {}", prev.page+1),14.,accent))
- .child(self.passage_at_width(&prev.text,muted,width));
+ let reason=if self.s.explainer.model().is_empty(){"Choose a model in Settings for a short summary."}else{"Summary unavailable. Here’s the original wording."};
+ body=body.child(text(reason,16.,muted));
+ if let Some(index)=j.prior_idea(&b.ps).or_else(||(0..i).rev().find(|&k|!b.ps[k].printed()&&!b.ps[k].blank)){
+ body=body.child(metadata("Earlier",15.,accent)).child(text(shorten(&b.ps[index].text,160),18.,muted));
+ }
+ body=body.child(metadata("Now",15.,accent)).child(text(shorten(&p.text,160),18.,ink));
+ if !self.s.explainer.model().is_empty(){
+ body=body.child(self.btn(cx,"Try again",Show(Panel::Recap),false));
  }
  }
- body=body.child(metadata("You’re here",14.,accent))
- .child(self.passage_at_width(&p.text,ink,width));
  }
  Panel::Read=>{
  if p.printed() {
@@ -1143,7 +1149,7 @@ impl Reader {
  if !selecting && let Some(index)=j.prior_idea(&b.ps){
  body=body.child(self.idea_cue(&b.ps[index],p));
  }
- let recap=||self.btn(cx,"Recap",Show(Panel::Recap),false).key("recap-button");
+ let recap=||self.btn(cx,if self.s.explainer.model().is_empty(){"Recap"}else{"AI recap"},Show(Panel::Recap),false).key("recap-button");
  let label_only=b.diagram().is_some_and(|d| d.caption.starts_with(p.text.trim()) && p.text.trim().len()<=d.label.len()+2);
  if self.s.mode==3{
  if !label_only{body=body.child(self.selectable_passage(cx, width).w(width).py(12.));}

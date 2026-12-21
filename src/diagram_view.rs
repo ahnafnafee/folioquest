@@ -323,7 +323,7 @@ impl Reader {
                         book.journal.at > 0 && self.selected_passage().is_none(),
                         |r| {
                             r.child(
-                                self.btn(cx, "Recap", Cmd::Show(Panel::Recap), false)
+                                self.btn(cx, if self.s.explainer.model().is_empty() {"Recap"}else{"AI recap"}, Cmd::Show(Panel::Recap), false)
                                     .key("recap-button"),
                             )
                         },

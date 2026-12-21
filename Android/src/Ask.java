@@ -74,6 +74,24 @@ final class Ask {
         panel.show();
     }
 
+    static String recapLabel(Reader r){
+        return r.prefs.getBoolean("askNano",false)||!r.prefs.getString("askPair","").isEmpty()
+            ||!r.prefs.getString("askModel","").isEmpty()?"AI recap":"Recap";
+    }
+
+    private String summarize(String previous)throws IOException{
+        String prompt="Resume reading after a distraction. Return exactly two short sentences separated by |||, at most 36 words total. First, summarize the earlier idea in everyday words. Second, show what the current passage adds, using one concrete detail. If the topic changes, name the shift without inventing a link. If earlier text is missing, give only the current idea. Preserve uncertainty. No headings, quiz, preamble or copied sentences.\nEarlier excerpt: "+previous+"\nCurrent excerpt on page "+(page+1)+": "+target;
+        if(nano)return Nano.explain(Model.instructions(1),prompt);
+        if(usingPc()){
+            Library server=r.paired();
+            if(server==null||!server.pairingId().equals(pairing)
+                ||!server.providers().offers(pcProvider,pcName,pcModel)||!current(pairing))
+                throw new IOException("Check the paired PC model.");
+            return server.explain(pcProvider,pcModel,1,prompt);
+        }
+        return new Model(base,model,base.equals(r.askHost)?r.askKey:"").complete(Model.instructions(1),prompt);
+    }
+
     void recap(){
         java.io.File file=r.file;
         LinearLayout panel=r.stack(18);
@@ -81,28 +99,41 @@ final class Ask {
         panel.addView(r.text("Recap",23,r.palette.ink,true));
         Learned ideas=r.ideas();
         Learned.Idea last=ideas==null?null:ideas.previous(page,pos);
-        if(last!=null)panel.addView(r.metadata("Last idea · Page "+(last.page+1),r.palette.accent));
-        TextView previous=r.text(last==null?"Loading previous passage…":brief(last.quote),17,r.palette.muted,false);
-        panel.addView(previous);
-        if(last!=null){
-            String cue=Learned.cue(last,target);
-            if(cue.startsWith("Shared idea"))panel.addView(r.text(cue,16,r.palette.accent,true));
-            r.action(panel,"Revisit idea",R.drawable.ic_reread,false,()->{dialog.dismiss();r.jumpFromContents(last.page,last.pos);});
-        }
-        panel.addView(r.metadata("Here now  ·  Page "+(page+1),r.palette.accent));
-        panel.addView(new MathProse(r,target,r.size,r.palette.ink,false));
+        boolean configured=nano||usingPc()||!model.isEmpty();
+        LinearLayout summary=r.stack(0);
+        panel.addView(summary);
+        summary.addView(r.text(configured?"Connecting the two ideas…":"Finding your place…",17,r.palette.muted,false));
+        if(last!=null)r.action(panel,"Revisit idea",R.drawable.ic_reread,false,()->{dialog.dismiss();r.jumpFromContents(last.page,last.pos);});
         r.action(panel,"Back to reading",R.drawable.ic_back,true,dialog::dismiss);
         dialog.setOnDismissListener(d->cancel());
         r.showMenu(dialog,panel);
-        if(last!=null)return;
         pending=new FutureTask<>(()->{
-            String context;
-            try{context=Model.paper(file,page,pos,1).trim();}
-            catch(IOException|RuntimeException e){context="Previous passages unavailable.";}
-            int start=context.lastIndexOf("\nPage ");
-            if(start>=0)context=context.substring(start+1);
-            String text=context.isEmpty()?"You’re at the beginning of the paper.":brief(context);
-            r.runOnUiThread(()->{if(dialog.isShowing())previous.setText(text);});
+            String previous="";
+            String answer="";
+            try{
+                if(last!=null)previous="Page "+(last.page+1)+"\n"+last.quote;
+                else{
+                    String context=Model.paper(file,page,pos,1).trim();
+                    previous=context.substring(context.lastIndexOf("\nPage ")+1);
+                }
+                if(configured)answer=summarize(previous).trim();
+            }catch(IOException|RuntimeException ignored){/* Keep the short local preview available. */}
+            String excerpt=previous;
+            String result=answer;
+            r.runOnUiThread(()->{
+                if(!dialog.isShowing()||r.isDestroyed())return;
+                summary.removeAllViews();
+                String[] parts=result.split("[|]{3}",2);
+                boolean fallback=result.isEmpty();
+                if(fallback)summary.addView(r.text(configured?"Summary unavailable. Showing excerpts.":"Choose a model in Settings for a summary.",15,r.palette.muted,false));
+                String then=fallback?brief(excerpt):parts.length==2?parts[0].trim():"";
+                if(!then.isEmpty()){
+                    summary.addView(r.metadata("Earlier",r.palette.accent));
+                    summary.addView(new MathProse(r,then,r.size,r.palette.muted,false));
+                }
+                summary.addView(r.metadata("Now",r.palette.accent));
+                summary.addView(new MathProse(r,fallback?brief(target):parts[parts.length-1].trim(),r.size,r.palette.ink,false));
+            });
         },null);
         new Thread(pending,"Reading-Recap").start();
     }
