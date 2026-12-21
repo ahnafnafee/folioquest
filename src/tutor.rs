@@ -104,6 +104,14 @@ fn progressive_sections_keep_the_answer_and_never_push_history() {
     assert!(t.history.is_empty());
 }
 
+// The endpoint and credentials are deliberately absent from saved preferences.
+fn selected_route(cfg: &Config, routes: &[providers::Route]) -> Option<providers::Route> {
+    routes
+        .iter()
+        .find(|route| !cfg.imported.is_empty() && route.id == cfg.imported)
+        .cloned()
+}
+
 fn recap_prompt(book: &crate::book::Book) -> String {
     let at = book.journal.at;
     let earlier = book.journal.prior_idea(&book.ps).or_else(|| {
@@ -219,12 +227,7 @@ impl Reader {
                 } else {
                     cfg.task = 0
                 }
-                cfg.route = self
-                    .tutor
-                    .routes
-                    .iter()
-                    .find(|r| r.id == cfg.imported)
-                    .cloned();
+                cfg.route = selected_route(cfg, &self.tutor.routes);
                 if let Some(r) = &cfg.route {
                     self.tutor.models = r.models.clone()
                 }
@@ -453,6 +456,9 @@ impl Reader {
                 } else {
                     None
                 };
+                if self.panel == Panel::Recap && !cfg.imported.is_empty() {
+                    cfg.route = selected_route(cfg, &providers::routes());
+                }
                 let cfg = cfg.clone();
                 t.generation += 1;
                 let generation = t.generation;
@@ -583,4 +589,67 @@ fn recap_keeps_the_current_reading_location() {
     rt.update(|r, tx| r.change(Panel::Read, tx));
     assert_eq!(rt.state.book.as_ref().unwrap().journal.at, 1);
     assert!(rt.state.tutor_pending.is_none());
+}
+
+#[test]
+fn restored_model_resolves_only_the_selected_provider() {
+    let mut cfg = Config::default();
+    cfg.imported = "second".into();
+    cfg.chosen.insert("second".into(), "demo".into());
+    let mut first = providers::Route::default();
+    first.id = "first".into();
+    let mut second = providers::Route::default();
+    second.id = cfg.imported.clone();
+    second.base = "http://localhost:8000/v1".into();
+    let routes = [first, second];
+    cfg.route = Some(routes[0].clone());
+    let mut restored: Config = serde_json::from_value(serde_json::to_value(cfg).unwrap()).unwrap();
+    assert!(restored.route.is_none());
+    assert!(selected_route(&restored, &routes[..1]).is_none());
+    restored.route = selected_route(&restored, &routes);
+    assert_eq!(restored.base(), "http://localhost:8000/v1");
+    assert_eq!(restored.model(), "demo");
+}
+
+#[test]
+#[ignore = "Sends two synthetic excerpts to the configured model"]
+fn recap_on_cold_start() {
+    use rune::{Env, Runtime};
+    let mut reader = crate::sample_reader();
+    let settings: crate::Settings =
+        crate::system::load(&crate::system::home().join("preferences.json"));
+    reader.s.explainer = settings.explainer;
+    reader.s.explainer.normalize();
+    assert!(reader.s.explainer.route.is_none());
+    assert!(!reader.s.explainer.model().is_empty());
+    let b = reader.book.as_mut().unwrap();
+    b.ps.truncate(1);
+    b.ps[0].text = "A cycling game tracks pedal speed.".into();
+    b.ps.push(b.ps[0].clone());
+    b.ps[1].text = "The game changes resistance based on pedal speed.".into();
+    b.journal.at = 1;
+    let mut rt = Runtime::new(
+        reader,
+        Reader::view,
+        (760., 560.),
+        Env {
+            scale: 1.5,
+            system_dark: false,
+        },
+    );
+    rt.frame(0.);
+    rt.update(|r, tx| r.change(Panel::Recap, tx));
+    for _ in 0..1900 {
+        if rt.state.tutor_pending.is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        rt.update(|r, tx| {
+            r.poll_tutor(tx);
+        });
+    }
+    assert!(rt.state.tutor.error.is_empty(), "{}", rt.state.tutor.error);
+    let answer = &rt.state.tutor.answer;
+    assert!(answer.split("|||").filter(|s| !s.trim().is_empty()).count() == 2);
+    assert_eq!(rt.state.book.as_ref().unwrap().journal.at, 1);
 }

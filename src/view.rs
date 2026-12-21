@@ -1123,7 +1123,7 @@ impl Reader {
  }
  body=body.child(metadata("Now",15.,accent)).child(self.passage_at_width(second.unwrap_or(first),ink,width));
  }else{
- let reason=if self.s.explainer.model().is_empty(){"Choose a model in Settings for a short summary."}else{"Summary unavailable. Here’s the original wording."};
+ let reason=if self.s.explainer.model().is_empty(){"Choose a model in Settings for a short summary."}else if !t.error.is_empty(){t.error.as_str()}else{"Summary unavailable. Here’s the original wording."};
  body=body.child(text(reason,16.,muted));
  if let Some(index)=j.prior_idea(&b.ps).or_else(||(0..i).rev().find(|&k|!b.ps[k].printed()&&!b.ps[k].blank)){
  body=body.child(metadata("Earlier",15.,accent)).child(text(shorten(&b.ps[index].text,160),18.,muted));
