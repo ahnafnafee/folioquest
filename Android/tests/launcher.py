@@ -29,5 +29,11 @@ for name,raw in themes:
     assert doc.find('background').get(a+'drawable')=='@color/'+icon
     assert colors[icon]=='#'+accent
     pages=doc.findall('foreground/vector/group/path')
-    assert [v.get(a+'fillColor') for v in pages[:3]]==['#'+surface,'#'+tint,'#'+accent]
+    if name=='Blue Light':
+        mark=xml.parse(android.parent/'assets/folioquest.svg').getroot()
+        assert colors[icon]==mark[0].get('fill')
+        assert [(v.get(a+'fillColor'),v.get(a+'pathData')) for v in pages]==[
+            (v.get('fill'),v.get('d')) for v in list(mark)[1:]]
+    else:
+        assert [v.get(a+'fillColor') for v in pages[:3]]==['#'+surface,'#'+tint,'#'+accent]
 print(len(themes),'adaptive launchers checked')

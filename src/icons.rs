@@ -71,6 +71,9 @@ pub fn icon(name: &'static str, ink: u32, size: f32) -> El {
 }
 
 pub fn logo_svg(theme: usize) -> String {
+    if theme == crate::model::DEFAULT_THEME {
+        return include_str!("../assets/folioquest.svg").to_owned();
+    }
     let (_, _, surface, _, _, accent, soft) = crate::model::PALETTES[theme];
     include_str!("../assets/folioquest.svg")
         .replace("#003f78", &format!("#{accent:06x}"))
@@ -110,8 +113,12 @@ fn embedded_lucide_assets() {
 fn themed_logo_preserves_rgb_channels() {
     for (i, &(_, _, surface, _, _, accent, soft)) in crate::model::PALETTES.iter().enumerate() {
         let svg = logo_svg(i);
-        for expected in [surface, accent, soft] {
-            assert!(svg.contains(&format!("#{expected:06x}")));
+        if i == crate::model::DEFAULT_THEME {
+            assert_eq!(svg, include_str!("../assets/folioquest.svg"));
+        } else {
+            for expected in [surface, accent, soft] {
+                assert!(svg.contains(&format!("#{expected:06x}")));
+            }
         }
         assert_eq!(
             OwnedIcon::svg("folioquest", svg).view_box(),
