@@ -61,6 +61,7 @@ final class LibraryView {
             switch(state){
                 case CHECKING:status.setText("Checking PC…");break;
                 case ONLINE:status.setText("PC online");break;
+                case PAUSED:status.setText("Sharing paused · Reopen FolioQuest on your PC.");break;
                 case OFFLINE:status.setText("PC offline · Showing saved titles. Retrying automatically.");break;
                 case REPAIR:status.setText("Pair again from Home to download papers.");break;
             }

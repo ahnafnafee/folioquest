@@ -214,7 +214,7 @@ impl Reader {
             }
             actions = actions.child(self.btn(
                 cx,
-                "Customize",
+                "Settings",
                 Show(Panel::Settings),
                 self.panel == Panel::Settings,
             ));
@@ -232,7 +232,7 @@ impl Reader {
                 if self.panel == Panel::More {
                     "Back to More   Esc"
                 } else {
-                    "Back to Customize   Esc"
+                    "Back to Settings   Esc"
                 },
                 Section(section),
                 false,

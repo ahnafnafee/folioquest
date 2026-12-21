@@ -76,6 +76,7 @@ public final class PcModelsTest {
         for(int status:new int[]{301,403,429,502,503}){
             code=status;check(pc.status()==Library.Status.OFFLINE);
         }
+        code=423;check(pc.status()==Library.Status.PAUSED);
         code=401;check(pc.status()==Library.Status.REPAIR);
         code=200;timeout=true;check(pc.status()==Library.Status.OFFLINE);
         timeout=false;check(pc.status()==Library.Status.ONLINE);

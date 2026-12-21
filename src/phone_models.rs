@@ -32,8 +32,8 @@ struct Envelope {
 }
 
 impl Catalog {
-    pub(super) fn configured(cfg: &Config) -> Result<Self, String> {
-        Self::new(cfg, providers::routes())
+    pub(super) fn configured(cfg: &Config) -> Option<Self> {
+        Self::new(cfg, providers::routes()).ok()
     }
     pub(super) fn new(cfg: &Config, routes: Vec<Route>) -> Result<Self, String> {
         let mut choices = Vec::new();
@@ -78,7 +78,7 @@ impl Catalog {
             add(imported.imported.clone(), models, imported, selected);
         }
         if choices.is_empty() {
-            return Err("Choose a model in Explain on this PC before sharing models.".into());
+            return Err("Choose a model in Settings on this PC before sharing models.".into());
         }
         Ok(Self {
             providers: choices,

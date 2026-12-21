@@ -189,6 +189,9 @@ final class RunePanel extends ViewGroup {
                 });
                 return library;
             case "disconnect":return action(value,R.drawable.ic_disconnect,false,r::disconnect);
+            case "preferences":return action(value,R.drawable.ic_text_cursor,false,r::preferences,true);
+            case "models":return action(value,R.drawable.ic_pc,false,()->Ask.settings(r),true);
+            case "recap":return action(value,R.drawable.ic_reread,false,()->new Ask(r).recap());
             case "theme":return action(value,R.drawable.ic_palette,false,r::themeMenu,true);
             case "counter":counter=r.metadata(value,p.accent);r.bindContents(counter);return counter;
             case "body":case "comparison":

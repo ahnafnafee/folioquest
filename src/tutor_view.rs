@@ -68,13 +68,17 @@ impl Reader {
         let (_, _, _, ink, muted, accent, soft) = PALETTES[self.s.theme];
         let t = &self.tutor;
         let c = &self.s.explainer;
-        let book = self.book.as_ref().unwrap();
-        let diagram = book.diagram().filter(|_| t.diagram);
-        let page = diagram.map_or(book.current().page, |figure| figure.page) + 1;
+        let book = self.book.as_ref();
+        let diagram = book.and_then(|b| b.diagram()).filter(|_| t.diagram);
+        let page = diagram.map_or_else(
+            || book.map_or(0, |b| b.current().page),
+            |figure| figure.page,
+        ) + 1;
         let original = t.selection.as_deref().unwrap_or_else(|| {
-            diagram.map_or(book.current().text.as_str(), |figure| {
-                figure.caption.as_str()
-            })
+            diagram.map_or_else(
+                || book.map_or("", |b| b.current().text.as_str()),
+                |figure| figure.caption.as_str(),
+            )
         });
         let answer = readable_citations(&t.answer);
         let btn = |label: &str, cmd, active| self.btn(cx, label, Cmd::Tutor(cmd), active);
@@ -85,13 +89,16 @@ impl Reader {
         } else {
             c.imported.as_str()
         };
-        let back_label = if t.options {
-            "Back to options"
+        let back_label = if self.panel == Panel::Providers {
+            "Back to models"
         } else {
-            "Back to explanation"
+            "Back to settings"
         };
         // Keep the selected phrase in view without rebuilding the entire paper context.
         let anchor_line = || {
+            if matches!(self.panel, Panel::Providers | Panel::Models) {
+                return text("Settings   ·   Models", 15., accent);
+            }
             let label = if c.task == 5 && !answer.is_empty() && t.shown == 0 && !t.original {
                 format!("Page {page}   ·   Quick check")
             } else {
@@ -141,6 +148,7 @@ impl Reader {
                         );
                 }
             }
+            let ask_now = field == "question" && !t.diagram && !c.model().is_empty();
             return b
                 .child(row().child(anchor_line()))
                 .child(heading(match field {
@@ -149,10 +157,27 @@ impl Reader {
                     _ => "Your question",
                 }))
                 .child(text(
-                    match field {
-                        "port" => "Enter the port shown by your local server.",
-                        "research" => "What should FlowGate compare with this paper?",
-                        _ => "Save your question, then choose Ask to send it.",
+                    if ask_now {
+                        format!(
+                            "{}   ·   {provider}   ·   {}",
+                            if t.selection.is_some() {
+                                t.selection_scope.map_or("Selection only", |i| SCOPES[i])
+                            } else {
+                                SCOPES[c.scope]
+                            },
+                            if c.imported.is_empty() && !c.cloud() {
+                                "Local"
+                            } else {
+                                "May process remotely"
+                            }
+                        )
+                    } else {
+                        match field {
+                            "port" => "Enter the port shown by your local server.",
+                            "research" => "What should FlowGate compare with this paper?",
+                            _ => "Save your question, then choose Ask to send it.",
+                        }
+                        .into()
                     },
                     15.,
                     muted,
@@ -160,7 +185,11 @@ impl Reader {
                 .child(input())
                 .child(
                     row()
-                        .child(btn("Save", Save, true))
+                        .child(if ask_now {
+                            btn("Ask", AskQuestion, true)
+                        } else {
+                            btn("Save", Save, true)
+                        })
                         .child(btn("Cancel", Back, false)),
                 );
         }
@@ -277,6 +306,7 @@ impl Reader {
             }
             return b;
         }
+        let Some(book) = book else { return b };
         let source = Input::for_book(book, c, t);
         if t.diagram && !t.options {
             b = b.child(self.diagram_view(cx, width, true));
@@ -376,15 +406,7 @@ impl Reader {
                         .child(text(TASK_CHOICES[c.task].0, 14., muted)),
                 )
                 .child(input())
-                .child(row().child(btn(scope, Section(1), false)).child(btn(
-                    if c.model().is_empty() {
-                        "Choose model"
-                    } else {
-                        "Change model"
-                    },
-                    Models,
-                    false,
-                )))
+                .child(row().child(btn(scope, Section(1), false)))
                 .child(text(
                     format!(
                         "{provider}   ·   {selected}   ·   {}",
@@ -410,6 +432,9 @@ impl Reader {
             let mut actions = row().justify_between();
             if !c.model().is_empty() {
                 actions = actions.child(btn("Ask", Send, true));
+            } else {
+                actions =
+                    actions.child(self.btn(cx, "Open settings", Cmd::Show(Panel::Settings), true));
             }
             return b.child(actions.child(btn("Options", Options, false)));
         }
@@ -556,7 +581,7 @@ impl Reader {
                 }
                 if c.model().is_empty() {
                     b = b.child(text(
-                        format!("Choose a model for {provider} before asking."),
+                        format!("Choose a model for {provider} in Settings → Models."),
                         15.,
                         muted,
                     ));
@@ -586,14 +611,27 @@ impl Reader {
             let mut actions = row();
             if answer.is_empty() {
                 if c.model().is_empty() {
-                    actions = actions.child(btn("Choose model", Models, true));
+                    actions = actions.child(self.btn(
+                        cx,
+                        "Open settings",
+                        Cmd::Show(Panel::Settings),
+                        true,
+                    ));
                 } else if t.diagram {
                     actions = actions.child(btn("Ask with text only", Send, true));
                     if self.diagram_path().is_some() {
                         actions = actions.child(btn("Ask with image", SendImage, false))
                     }
                 } else {
-                    actions = actions.child(btn("Ask", Send, true));
+                    actions = actions.child(btn("Ask", Send, true)).child(btn(
+                        if t.question.is_empty() {
+                            "Add question"
+                        } else {
+                            "Edit question"
+                        },
+                        Edit("question"),
+                        false,
+                    ));
                 }
             }
             return b.child(
@@ -604,7 +642,6 @@ impl Reader {
             );
         }
 
-        let model = format!("{provider}   ·   {selected}");
         let question = if t.question.is_empty() {
             "Optional"
         } else {
@@ -650,13 +687,12 @@ impl Reader {
         for (i, (name, value)) in [
             ("What do you need?", TASK_CHOICES[c.task].0),
             ("Context", scope),
-            ("Model", model.as_str()),
             ("Question", question),
         ]
         .into_iter()
         .enumerate()
         {
-            if i == 3 && t.selection.is_some() && answer.is_empty() {
+            if i == 2 && t.selection.is_some() && answer.is_empty() {
                 continue;
             }
             let expanded = t.section == Some(i);
@@ -676,7 +712,7 @@ impl Reader {
                 .hover_fill(rgb(tint))
                 .on_press(move |r: &mut Reader, tx: &mut rune::Tx| {
                     r.action(
-                        Cmd::Tutor(if i == 3 { Edit("question") } else { Section(i) }),
+                        Cmd::Tutor(if i == 2 { Edit("question") } else { Section(i) }),
                         tx,
                     );
                 })
@@ -694,7 +730,7 @@ impl Reader {
                 )
                 .child(
                     super::icon(
-                        if i == 3 {
+                        if i == 2 {
                             "chevron-right"
                         } else if expanded {
                             "chevron-up"
@@ -706,7 +742,7 @@ impl Reader {
                     )
                     .shrink_by(0.),
                 );
-            b = b.child(if i == 3 {
+            b = b.child(if i == 2 {
                 toggle
             } else {
                 toggle.expanded(expanded)
@@ -768,43 +804,23 @@ impl Reader {
                         details = details.child(row().child(btn("Use full passage", Full, false)))
                     }
                 }
-                2 => {
-                    details = details
-                        .child(
-                            rune::row()
-                                .items_center()
-                                .gap(12.)
-                                .child(btn("Change provider", Providers, false))
-                                .child(text(provider, 15., ink).min_w(0.).grow(1.).truncate()),
-                        )
-                        .child(
-                            rune::row()
-                                .items_center()
-                                .gap(12.)
-                                .child(btn("Choose model", Models, false))
-                                .child(text(selected, 15., ink).min_w(0.).grow(1.).truncate()),
-                        )
-                        .child(row().child(btn(
-                            if t.details { "Hide details" } else { "Details" },
-                            Details,
-                            false,
-                        )));
-                    if t.details {
-                        details = details
-                            .child(text(&destination, 14., muted))
-                            .child(text(&summary, 14., muted));
-                        if c.cloud() {
-                            details = details.child(text(
-                                "Uses OPENAI_API_KEY from the environment.",
-                                14.,
-                                muted,
-                            ))
-                        }
-                    }
-                }
                 _ => continue,
             }
             b = b.child(details)
+        }
+        b = b.child(row().child(btn(
+            if t.details {
+                "Hide details"
+            } else {
+                "Request details"
+            },
+            Details,
+            false,
+        )));
+        if t.details {
+            b = b
+                .child(text(destination, 14., muted))
+                .child(text(summary, 14., muted));
         }
         b
     }

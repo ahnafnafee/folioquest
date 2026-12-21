@@ -291,6 +291,10 @@ class Handler(BaseHTTPRequestHandler):
         return len(auth) == 1 and hmac.compare_digest(
             auth[0].encode("latin-1"), b"Bearer " + self.server.secret)
 
+    def paused(self):
+        paused = getattr(self.server, "paused", None)
+        return paused is not None and paused.is_set()
+
     def send_json(self, status, value):
         data = json.dumps(value, separators=(",", ":")).encode("ascii")
         self.reply(status, len(data), "application/json")
@@ -318,6 +322,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reject_post(501)
         if not self.authorized():
             return self.reject_post(401)
+        if self.paused():
+            return self.reject_post(423)
         inference = getattr(self.server, "inference", None)
         if not inference:
             return self.reject_post(403, "PC explanations are off.")
@@ -334,16 +340,22 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.rfile.read(length)
             if len(raw) != length:
                 raise ValueError
+            if self.paused():
+                return self.reply(423)
             response = inference.forward(json.loads(raw.decode("utf-8")))
         except (ValueError, RecursionError):
             response = 400, {"error": "Invalid JSON request."}
         finally:
             inference.busy.release()
+        if self.paused():
+            return self.reply(423)
         self.send_json(*response)
 
     def do_GET(self):
         if not self.authorized():
             return self.reply(401)
+        if self.paused():
+            return self.reply(423)
         if self.path == "/health":
             return self.send_json(200, {"ok": True})
         if self.path == "/v1/providers":
@@ -363,6 +375,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(503)
         if not match:
             data = listing(entries)
+            if self.paused():
+                return self.reply(423)
             self.reply(200, len(data), "application/json")
             self.wfile.write(data)
             return
@@ -381,8 +395,16 @@ class Handler(BaseHTTPRequestHandler):
             if b"%PDF-" not in stream.read(1024):
                 return self.reply(415)
             stream.seek(0)
+            if self.paused():
+                return self.reply(423)
             self.reply(200, actual.st_size, "application/pdf")
-            shutil.copyfileobj(stream, self.wfile, 128 * 1024)
+            # Interrupt active downloads as well. A short body fails the
+            # Content-Length check and the phone can retry after reopening.
+            while chunk := stream.read(128 * 1024):
+                if self.paused():
+                    self.close_connection = True
+                    return
+                self.wfile.write(chunk)
 
 
 class LibraryServer(ThreadingHTTPServer):
@@ -473,7 +495,7 @@ def connect_route(app, port):
 CONNECT_TIMEOUT = 120
 
 
-def read_control(fd, requests, stopped, inference):
+def read_control(fd, requests, stopped, inference, paused):
     # Raw pipe reads avoid holding Python's buffered stdin lock during shutdown.
     pending = bytearray()
     first = True
@@ -487,6 +509,10 @@ def read_control(fd, requests, stopped, inference):
                 if first:
                     requests.put(line)
                     first = False
+                elif line.strip() == b"pause":
+                    paused.set()
+                elif line.strip() == b"resume":
+                    paused.clear()
                 elif line.strip() == b"stop":
                     return
                 else:
@@ -511,6 +537,7 @@ def embedded():
     server = proc = None
     ready = False
     stopped = threading.Event()
+    paused = threading.Event()
     inference = Inference(stopped)
     requests, endpoints = Queue(), Queue()
     error = "Choose an accessible, absolute PDF library folder."
@@ -531,7 +558,7 @@ def embedded():
     try:
         STATE.mkdir(parents=True, exist_ok=True)
         STOP.unlink(missing_ok=True)
-        threading.Thread(target=read_control, args=(sys.stdin.fileno(), requests, stopped, inference),
+        threading.Thread(target=read_control, args=(sys.stdin.fileno(), requests, stopped, inference, paused),
                          daemon=True).start()
         line = receive(requests, 10)
         if line is None:
@@ -555,6 +582,7 @@ def embedded():
         error = "Cannot start the local PDF server. Check Windows networking."
         server = LocalServer(("127.0.0.1", 0), Handler)
         server.library = directory
+        server.paused = paused
         if inference.catalog is not None:
             server.inference = inference
         server.secret = secrets.token_urlsafe(32).encode("ascii")

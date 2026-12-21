@@ -98,7 +98,7 @@ final class Model {
             return parts;
         }
     }
-    private static String paper(File file,int page,int pos,int scope)throws IOException {
+    static String paper(File file,int page,int pos,int scope)throws IOException {
         if(scope==0)return "";
         try(ParcelFileDescriptor fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY);
             PdfRenderer pdf=new PdfRenderer(fd)) {

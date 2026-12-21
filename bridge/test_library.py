@@ -309,6 +309,28 @@ if (mode === "disconnect") setTimeout(() => process.exit(1), 600)
         self.headers = {"Authorization": "Bearer " + json.loads(
             self.worker.stdout.readline())["link"].split("#")[1]}
 
+    def test_pause_and_resume_same_pairing(self):
+        self.share()
+        ident = self.call("/v1/papers")[1]["papers"][0]["id"]
+
+        def control(line, status):
+            self.worker.stdin.write(line + b"\n")
+            self.worker.stdin.flush()
+            for _ in range(100):
+                if self.call("/health")[0] == status:
+                    return
+                time.sleep(0.02)
+            self.fail("Bridge did not change state")
+
+        control(b"pause", 423)
+        self.assertEqual(self.call("/health", auth=False)[0], 401)
+        for path in ("/v1/papers", "/v1/providers", "/v1/papers/" + ident):
+            self.assertEqual(self.call(path)[0], 423)
+        self.assertEqual(self.call(query=self.query)[0], 423)
+        control(b"resume", 200)
+        self.assertEqual(self.call("/v1/providers"), (200, self.catalog))
+        self.assertEqual(self.call("/v1/papers")[1]["papers"][0]["id"], ident)
+
     def call(self, path="/v1/explain", query=None, auth=True):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         try:

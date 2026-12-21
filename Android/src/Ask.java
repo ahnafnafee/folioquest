@@ -31,7 +31,7 @@ final class Ask {
     private Library.Catalog catalog;
     private Library.Provider provider;
     private int screen=MAIN, generation;
-    private int modelOrigin=OPTIONS;
+    private boolean settings;
     private EditText questionField;
     private FutureTask<Void> pending;
     private final ArrayDeque<Lesson> history=new ArrayDeque<>();
@@ -52,7 +52,7 @@ final class Ask {
         page=r.page;
         pos=r.pos;
         figure=match;
-        original=selected==null?null:r.passages.get(pos);
+        original=selected==null||selected.isEmpty()?null:r.passages.get(pos);
         scopes=selected==null?SCOPES:SELECTION_SCOPES;
         target=selected!=null?selected:match==null?(r.part<0?r.passages.get(pos):r.pieces()[r.part]):
             r.passages.get(pos)+"\n"+match.name+" on page "+(match.page+1)+" "+match.caption+
@@ -65,12 +65,51 @@ final class Ask {
         pcModel=r.prefs.getString("askPcModel","");
     }
 
+    static void settings(Reader r){
+        Ask panel=new Ask(r,null,"");
+        panel.settings=true;
+        panel.show();
+    }
+
+    void recap(){
+        java.io.File file=r.file;
+        LinearLayout panel=r.stack(18);
+        panel.setBackground(r.shape(r.palette.paper,28));
+        panel.addView(r.text("Recap",23,r.palette.ink,true));
+        Learned ideas=r.ideas();
+        Learned.Idea last=ideas==null?null:ideas.previous(page,pos);
+        if(last!=null)panel.addView(r.metadata("Last idea · Page "+(last.page+1),r.palette.accent));
+        TextView previous=r.text(last==null?"Loading previous passage…":brief(last.quote),17,r.palette.muted,false);
+        panel.addView(previous);
+        if(last!=null){
+            String cue=Learned.cue(last,target);
+            if(cue.startsWith("Shared idea"))panel.addView(r.text(cue,16,r.palette.accent,true));
+            r.action(panel,"Revisit idea",R.drawable.ic_reread,false,()->{dialog.dismiss();r.jumpFromContents(last.page,last.pos);});
+        }
+        panel.addView(r.metadata("Here now  ·  Page "+(page+1),r.palette.accent));
+        panel.addView(new MathProse(r,target,r.size,r.palette.ink,false));
+        r.action(panel,"Back to reading",R.drawable.ic_back,true,dialog::dismiss);
+        dialog.setOnDismissListener(d->cancel());
+        r.showMenu(dialog,panel);
+        if(last!=null)return;
+        pending=new FutureTask<>(()->{
+            String context;
+            try{context=Model.paper(file,page,pos,1).trim();}
+            catch(IOException|RuntimeException e){context="Previous passages unavailable.";}
+            int start=context.lastIndexOf("\nPage ");
+            if(start>=0)context=context.substring(start+1);
+            String text=context.isEmpty()?"You’re at the beginning of the paper.":brief(context);
+            r.runOnUiThread(()->{if(dialog.isShowing())previous.setText(text);});
+        },null);
+        new Thread(pending,"Reading-Recap").start();
+    }
+
     void show(){
         dialog.setCanceledOnTouchOutside(false);
         dialog.setOnDismissListener(d->cancel());
         dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        render(MAIN);
+        render(settings?MODEL:MAIN);
         dialog.show();
         dialog.getWindow().setLayout(Math.min(r.dp(510),r.getResources().getDisplayMetrics().widthPixels-r.dp(24)),WRAP);
         dialog.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(1,this::back);
@@ -88,7 +127,7 @@ final class Ask {
             questionField=null;
             render(OPTIONS);
         }
-        else if(screen==MODEL)render(modelOrigin);
+        else if(screen==MODEL)dialog.dismiss();
         else if(screen==PHONE||screen==PROVIDERS)render(MODEL);
         else if(screen==MODELS)render(PROVIDERS);
         else if(screen!=MAIN)render(screen==OPTIONS?MAIN:OPTIONS);
@@ -177,17 +216,16 @@ final class Ask {
     }
 
     private void render(int screen){
-        if(screen==MODEL && (this.screen==MAIN||this.screen==OPTIONS))modelOrigin=this.screen;
         this.screen=screen;
         ScrollView scroll=new ScrollView(r);
         scroll.setBackground(r.shape(r.palette.paper,28));
         body=r.stack(18);scroll.addView(body,FILL,WRAP);
         dialog.setContentView(scroll);
-        body.addView(r.metadata("From page "+(page+1)+(screen==MAIN?"":" · "+TASKS[lesson.task]),r.palette.accent));
+        if(!settings)body.addView(r.metadata("From page "+(page+1)+(screen==MAIN?"":" · "+TASKS[lesson.task]),r.palette.accent));
         if(screen==MAIN){
             line("“"+(original==null?brief(target):target)+"”",16,r.palette.muted,false);
             if(figure!=null)line(figure.name+"   ·   Passage, caption and related text only. No image is sent.",15,r.palette.accent,true);
-            if(!lesson.question.isEmpty()&&(original==null||lesson.parts.length>0||pending!=null))
+            if(!lesson.question.isEmpty()&&(lesson.parts.length>0||pending!=null))
                 line("You asked   ·   "+lesson.question,17,r.palette.ink,true);
             if(lesson.parts.length>0||pending!=null)line(scopes[lesson.scope],15,r.palette.muted,false);
         }
@@ -204,8 +242,7 @@ final class Ask {
                 heading("Options");
                 row("What do you need?",TASKS[lesson.task],arrow,()->render(TASK));
                 row("Context",scopes[lesson.scope],arrow,()->render(SCOPE));
-                row("Model",usingPc()?"PC · "+pcName+" · "+pcModel:model.isEmpty()?"Choose a model":model,arrow,()->render(MODEL));
-                row("Question",lesson.draft!=null&&!lesson.draft.equals(lesson.question)?"Unsaved draft":
+                if(lesson.parts.length>0)row("Question",lesson.draft!=null&&!lesson.draft.equals(lesson.question)?"Unsaved draft":
                     lesson.question.isEmpty()?"Optional":brief(lesson.question),arrow,()->render(QUESTION));
                 break;
             case TASK: case SCOPE:
@@ -231,7 +268,8 @@ final class Ask {
                 break;
             case MODEL:
                 if(!usingPc()&&!r.prefs.contains("pair")){modelFields();break;}
-                heading("Model");
+                heading("Models");
+                if(usingPc())line(pcName+" · "+pcModel,16,r.palette.ink,true);
                 if(r.prefs.contains("pair")){
                     showPcStatus();
                     row("Use PC models","Load providers from your paired PC.",arrow,this::loadProviders);
@@ -256,7 +294,7 @@ final class Ask {
                 break;
         }
         String backLabel=screen==MAIN?(history.isEmpty()?"Back to reading":"Previous answer"):screen==OPTIONS?"Close options":"Back to options";
-        if(screen==MODEL&&modelOrigin==MAIN)backLabel="Back";
+        if(screen==MODEL)backLabel="Done";
         if(screen==PHONE||screen==PROVIDERS)backLabel="Back to model";
         if(screen==MODELS)backLabel="Back to providers";
         r.action(body,backLabel,R.drawable.ic_back,false,this::back);
@@ -328,7 +366,7 @@ final class Ask {
         pairing=pc.pairingId();pcProvider=p.id;pcName=p.name;pcModel=id;
         r.prefs.edit().putString("askPair",pairing).putString("askPcProvider",pcProvider)
             .putString("askPcName",pcName).putString("askPcModel",id).apply();
-        render(MAIN);
+        dialog.dismiss();
     }
     private void keepAnswer(){
         if(lesson.parts.length==0)return;
@@ -360,7 +398,7 @@ final class Ask {
             base=host;model=name;r.askKey=k;r.askHost=host;
             r.prefs.edit().putString("askBase",base).putString("askModel",model).remove("askPair")
                 .remove("askPcProvider").remove("askPcName").remove("askPcModel").apply();
-            render(MAIN);
+            dialog.dismiss();
         });
     }
 
@@ -372,18 +410,18 @@ final class Ask {
             boolean ready=usingPc()?current(pairing):!model.isEmpty();
             if(usingPc()&&ready){
                 showPcStatus();
-                line("Ask sends your text and question through your PC to "+pcName+" · "+pcModel+". The provider may process it remotely.",15,r.palette.muted,false);
+                line("Via PC · "+pcName+" · "+pcModel+". Text may be processed remotely.",15,r.palette.muted,false);
             }
-            else if(usingPc())line("Your PC pairing changed. Choose a model again.",15,r.palette.muted,false);
-            else if(model.isEmpty())line("Choose a model before sending any text.",15,r.palette.muted,false);
+            else if(usingPc())line("Your pairing changed. Open Settings → Models.",15,r.palette.muted,false);
+            else if(model.isEmpty())line("Choose a model in Settings → Models.",15,r.palette.muted,false);
             else line("Ask sends your text and question to "+model+" at "+base+".",15,r.palette.muted,false);
             if(ready||original!=null)line(scopes[lesson.scope],16,r.palette.accent,true);
-            if(original!=null){
+            if(ready){
                 Lesson editing=lesson;
                 EditText q=input("Question (optional)",editing.question,
                     InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
                 q.setHint("What would you like to understand?");
-                q.setMinLines(2);q.setMaxLines(5);
+                q.setMinLines(1);q.setMaxLines(5);
                 q.addTextChangedListener(new android.text.TextWatcher(){
                     public void beforeTextChanged(CharSequence s,int start,int count,int after){}
                     public void onTextChanged(CharSequence s,int start,int before,int count){}
@@ -392,8 +430,7 @@ final class Ask {
                     }
                 });
             }
-            if(!ready)actions("Set up",R.drawable.ic_pc,()->render(MODEL));
-            else actions("Ask",R.drawable.ic_next,this::send);
+            if(ready)actions("Ask",R.drawable.ic_next,this::send);
         }else if(lesson.task==5 && parts.length==5){
             heading("Quick check");prose(parts[0]);
             for(int i=1;i<=3;i++){

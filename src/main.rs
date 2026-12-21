@@ -41,6 +41,7 @@ enum Panel {
     Note,
     Notes,
     Help,
+    Recap,
     Source,
     Challenge,
     Password,
@@ -69,6 +70,7 @@ enum Action {
     Return,
     Page(i32),
     Bookmark,
+    GotIt,
     Pin,
     Go,
     Zoom(i32),
@@ -843,6 +845,11 @@ impl Reader {
                 self.position(dest, false);
                 if src {
                     self.page_job(None, cx)
+                }
+            }
+            GotIt => {
+                if let Some(b) = &mut self.book && self.panel == Panel::Read && !b.current().printed() {
+                    b.journal.toggle_understood();
                 }
             }
             Bookmark => {

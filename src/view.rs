@@ -345,6 +345,7 @@ impl Reader {
                 true,
                 s,
             ),
+            s if matches!(a, Cmd::GotIt) && s.starts_with("Undo") => (Some("check"), false, s),
             s if resume => (Some("play"), false, s),
             s if item && !matches!(a, Cmd::Jump(_)) => (None, false, s),
             "+" => (Some("plus"), false, ""),
@@ -445,11 +446,33 @@ impl Reader {
             Cmd::Section(title),
         )
     }
+    fn got_it(&self, cx: &Cx<Self>) -> El {
+        let j = &self.book.as_ref().unwrap().journal;
+        let marked = j.understood.contains(&j.at);
+        let label = format!("{} · {}", if marked {"Undo"} else {"Got it"}, j.understood.len());
+        let button = self.btn(cx,label,Cmd::GotIt,false).key("got-it");
+        if marked {button.label("Undo Got it for this idea")} else {button}
+    }
+
+    fn idea_cue(&self, previous:&Passage, current:&Passage) -> El {
+        let (_,_,_,_,_,accent,soft)=PALETTES[self.s.theme];
+        let label=if let Some(term)=shared_idea(&previous.text,&current.text){
+            format!("Shared idea · {term}")
+        }else{
+            format!("Last idea · {}",shorten(&previous.text.split_whitespace().collect::<Vec<_>>().join(" "),72))
+        };
+        control(rune::row().key("idea-cue").items_center().gap(6.).py(8.).px(12.).min_h(40.)
+            .radius(16.).hover_fill(rgb(soft))
+            .child(text(&label,15.,accent).min_w(0.).truncate())
+            .child(icon("chevron-right",accent,16.).shrink_by(0.)),
+            format!("{label}. Open recap"), Cmd::Show(Panel::Recap))
+    }
+
     fn settings(&self, cx: &Cx<Self>) -> El {
         use Cmd::*;
         let (_, _, _, ink, muted, _, _) = PALETTES[self.s.theme];
         let s = &self.s;
-        let mut settings = col().child(text("Customize", 28., ink));
+        let mut settings = col().child(text("Settings", 28., ink));
         for (title, detail) in [
             ("Theme", PALETTES[s.theme].0.to_string()),
             (
@@ -467,7 +490,11 @@ impl Reader {
             }
         }
         if self.section.is_none() {
-            return settings.child(row().child(self.btn(cx, "Reset appearance", Reset, false)));
+            let model = s.explainer.model();
+            return settings
+                .child(row().child(self.btn(cx, "Models", Tutor(crate::tutor::Command::Models), false).key("settings-models"))
+                    .child(text(if model.is_empty() {"Choose a provider and model"} else {model},15.,muted).min_w(0.).grow(1.).truncate()))
+                .child(row().child(self.btn(cx, "Reset appearance", Reset, false)));
         }
         if self.section == Some("Theme") {
             let mut groups = row().items_start();
@@ -666,6 +693,9 @@ impl Reader {
                 15.,
                 muted,
             ));
+        }
+        if matches!(self.panel,Panel::Models|Panel::Providers) {
+            return body.child(self.tutor_view(cx,width));
         }
         if self.panel == Panel::Settings {
             return body.child(self.settings(cx));
@@ -1024,12 +1054,12 @@ impl Reader {
                 row()
                     .child(self.btn(cx, "Library", Library, false))
                     .child(self.btn(cx, "Recent", Show(Panel::Recent), false))
-                    .child(self.btn(cx, "Customize", Show(Panel::Settings), false)),
+                    .child(self.btn(cx, "Settings", Show(Panel::Settings), false)),
             );
         }
         if matches!(
             self.panel,
-            Panel::Explain | Panel::Models | Panel::Providers
+            Panel::Explain
         ) {
             return body.child(self.tutor_view(cx, width));
         }
@@ -1078,6 +1108,26 @@ impl Reader {
  }
  body=body.child(row().child(self.btn(cx,"← Back",Next(-1),false)).child(self.btn(cx,if self.word+1==parts.len(){"Full sentence →"}else{"Next part →"},Next(1),true)).child(self.btn(cx,"Explain this part   E",Tutor(crate::tutor::Command::Open),false)).child(self.btn(cx,"Find a term",Show(Panel::Find),false)));
  }
+ Panel::Recap=>{
+ body=body.child(text("Recap",26.,ink).key("recap-heading"));
+ if let Some(index)=j.prior_idea(&b.ps){
+ let prev=&b.ps[index];
+ body=body.child(metadata(format!("Last idea   ·   Page {}",prev.page+1),14.,accent))
+ .child(self.passage_at_width(&prev.text,muted,width));
+ if let Some(term)=shared_idea(&prev.text,&p.text){
+ body=body.child(text(format!("Shared idea · {term}"),16.,accent));
+ }
+ }else{
+ let previous=b.ps[..i].iter().rev().filter(|p|!p.printed()&&!p.blank&&!p.text.trim().is_empty()).take(2).collect::<Vec<_>>();
+ if previous.is_empty(){body=body.child(text("You’re at the first passage.",16.,muted))}
+ for prev in previous.into_iter().rev(){
+ body=body.child(metadata(format!("Earlier   ·   Page {}", prev.page+1),14.,accent))
+ .child(self.passage_at_width(&prev.text,muted,width));
+ }
+ }
+ body=body.child(metadata("You’re here",14.,accent))
+ .child(self.passage_at_width(&p.text,ink,width));
+ }
  Panel::Read=>{
  if p.printed() {
  return body.child(self.printed_view(cx,width));
@@ -1090,14 +1140,21 @@ impl Reader {
 
  let selecting=self.selected_passage().is_some() && !self.passage_selection.dragging;
  let explain=||if selecting{self.btn(cx,"Explain selection   E",Tutor(crate::tutor::Command::Selection),false)}else{self.btn(cx,"Explain   E",Tutor(crate::tutor::Command::Open),false)};
+ if !selecting && let Some(index)=j.prior_idea(&b.ps){
+ body=body.child(self.idea_cue(&b.ps[index],p));
+ }
+ let recap=||self.btn(cx,"Recap",Show(Panel::Recap),false).key("recap-button");
  let label_only=b.diagram().is_some_and(|d| d.caption.starts_with(p.text.trim()) && p.text.trim().len()<=d.label.len()+2);
  if self.s.mode==3{
  if !label_only{body=body.child(self.selectable_passage(cx, width).w(width).py(12.));}
  if selecting{body=body.child(self.annotation_tools(cx,explain()))}else{body=self.passage_annotations(cx, body)}
- if b.diagram().is_some(){return body.child(self.diagram_view(cx,width,false))}
+ if b.diagram().is_some(){
+ body=body.child(self.diagram_view(cx,width,false));
+ return body
+ }
  if selecting{return body}
  let action = explain();
- return body.child(row().w(width).justify_center().child(action))
+ return body.child(row().w(width).justify_center().child(action).when(i>0,|r|r.child(recap())).child(self.got_it(cx)))
  }
  if self.s.mode==2{
  let remainder=j.found.len()%self.s.goal;
@@ -1115,11 +1172,16 @@ impl Reader {
  if let Some(note)=j.notes.get(&i){body=body.child(text(format!("My note   ·   {note}"),16.,ink).fill(rgb(soft)).padding(12.).radius(10.))}
  if selecting{return body.child(self.annotation_tools(cx,explain()))}
  body=self.passage_annotations(cx,body);
+ if self.s.mode==1 && b.diagram().is_none(){
+ body=body.child(row().justify_center().child(self.got_it(cx)));
+ }
  if self.s.mode!=1{
  let mut actions=row().justify_center();
  if b.diagram().is_none()||selecting{actions=actions.child(explain())}
+ if i>0&&b.diagram().is_none(){actions=actions.child(recap())}
+ if b.diagram().is_none(){actions=actions.child(self.got_it(cx))}
  if self.s.mode==0 {
- actions=actions.child(self.btn(cx,"I'm lost   H",Show(Panel::Help),false)).child(self.btn(cx,if j.pin.is_some(){"Release pin"}else{"Pin passage"},Pin,false));
+ actions=actions.child(self.btn(cx,if j.pin.is_some(){"Release pin"}else{"Pin passage"},Pin,false));
  }
  body=body.child(actions)
  }

@@ -67,6 +67,7 @@ pub struct Journal {
     pub at: usize,
     pub pin: Option<usize>,
     pub marks: BTreeSet<usize>,
+    pub understood: Vec<usize>,
     pub notes: BTreeMap<usize, String>,
     pub annotations: Vec<Annotation>,
     pub found: BTreeSet<usize>,
@@ -74,6 +75,22 @@ pub struct Journal {
     pub path: PathBuf,
 }
 impl Journal {
+    pub fn toggle_understood(&mut self) {
+        if self.understood.contains(&self.at) {
+            self.understood.retain(|i| *i != self.at);
+        } else {
+            self.understood.push(self.at);
+        }
+    }
+
+    pub fn prior_idea(&self, passages: &[Passage]) -> Option<usize> {
+        self.understood
+            .iter()
+            .rev()
+            .copied()
+            .find(|&i| i < self.at && passages.get(i).is_some_and(|p| !p.printed()))
+    }
+
     pub fn block_start(&self, interval: usize) -> usize {
         if interval == 0 {
             return self.at.saturating_sub(2);
@@ -179,7 +196,14 @@ pub struct SavedPlace {
     pub passages: usize,
 }
 // Slot zero follows the default. Preserve the stored indices of the other faces.
-pub const FONTS: [&str; 6] = ["Google Sans", "Segoe UI", "Arial", "Tahoma", "Calibri", "Verdana"];
+pub const FONTS: [&str; 6] = [
+    "Google Sans",
+    "Segoe UI",
+    "Arial",
+    "Tahoma",
+    "Calibri",
+    "Verdana",
+];
 pub const PALETTES: [(&str, u32, u32, u32, u32, u32, u32); 13] = [
     (
         "Paper", 0xf7faf4, 0xffffff, 0x172820, 0x485a50, 0x21523c, 0xe8f0e5,
@@ -485,6 +509,17 @@ pub fn remap(j: &mut Journal, old: &[Passage], new: &[Passage]) {
     j.at = map(j.at);
     j.start = map(j.start);
     j.pin = j.pin.map(map);
+    let mut seen = BTreeSet::new();
+    j.understood = j
+        .understood
+        .iter()
+        .rev()
+        .copied()
+        .filter(|i| *i < old.len())
+        .map(map)
+        .filter(|&i| !new[i].printed() && seen.insert(i))
+        .collect();
+    j.understood.reverse();
     j.marks = j.marks.iter().copied().map(map).collect();
     j.found = j.found.iter().copied().map(map).collect();
     let mut notes = BTreeMap::<usize, String>::new();
@@ -538,6 +573,32 @@ fn keys(s: &str) -> Vec<String> {
         }
     }
     out
+}
+pub fn shared_idea(previous: &str, current: &str) -> Option<String> {
+    let earlier = keys(previous);
+    keys(current)
+        .into_iter()
+        .filter(|s| {
+            earlier.contains(s)
+                && s.chars().any(char::is_alphabetic)
+                && !matches!(
+                    s.as_str(),
+                    "paper"
+                        | "figure"
+                        | "table"
+                        | "section"
+                        | "example"
+                        | "following"
+                        | "therefore"
+                        | "participants"
+                        | "however"
+                        | "because"
+                        | "another"
+                        | "shown"
+                        | "whereas"
+                )
+        })
+        .max_by_key(|s| s.len())
 }
 pub fn links(ps: &[Passage], i: usize) -> Vec<(usize, String)> {
     let terms = keys(&ps[i].text);
@@ -722,6 +783,35 @@ mod tests {
         assert_eq!(mark.passage, 3);
         assert_eq!(mark.range, 4..6);
         assert_eq!(&new[mark.passage].text[mark.range.clone()], "β");
+    }
+    #[test]
+    fn understood_marks_survive_restart_ocr_and_undo() {
+        let mut j: Journal = serde_json::from_str("{}").unwrap();
+        let raw = vec![
+            "".into(),
+            "Cadence predicts effort. Higher cadence increased effort.".into(),
+        ];
+        let ps = parse(&raw, &j);
+        j.at = 1;
+        j.toggle_understood();
+        let mut j: Journal = serde_json::from_slice(&serde_json::to_vec(&j).unwrap()).unwrap();
+        j.at = 2;
+        assert_eq!(j.prior_idea(&ps), Some(1));
+        assert_eq!(
+            shared_idea(&ps[1].text, &ps[2].text).as_deref(),
+            Some("cadence")
+        );
+        assert_eq!(
+            shared_idea("Figure 1 shows practice.", "Figure 2 represents speed."),
+            None
+        );
+        j.ocr.insert(0, "Word. Word.".into());
+        let updated = parse(&raw, &j);
+        remap(&mut j, &ps, &updated);
+        assert_eq!(j.prior_idea(&updated), Some(2));
+        j.at = 2;
+        j.toggle_understood();
+        assert!(j.understood.is_empty());
     }
     #[test]
     fn ocr_keeps_place() {

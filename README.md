@@ -63,9 +63,9 @@ Gradle invokes Cargo and packages the native library for both ARM64 phones and x
 
 ### Phone library
 
-Choose a folder in the Windows library. Open **Phone Library → Start Library.cmd** on the PC, then **PC library** on Android to pair over Tailscale. For OpenTunnel, choose **Library → Pair phone → Start sharing** on Windows. Scan the QR with **PC library → Scan QR** on Android, or use **Copy pairing link**. While sharing, closing the Windows reader keeps the same link active in the system tray. Click the tray icon or launch FolioQuest again to return. Choose **Sharing → Stop sharing** to disconnect. Android checks the saved connection when you return and retries while the PC status is visible. Restarting the PC or ending the process ends the session and requires a new link. See [pairing instructions](bridge/README.md) for prerequisites. The phone downloads a copy of the selected PDF. Each device keeps its own reading position.
+Choose a folder in the Windows library. Open **Phone Library → Start Library.cmd** on the PC, then **PC library** on Android to pair over Tailscale. For OpenTunnel, choose **Library → Pair phone → Start sharing** on Windows. Scan the QR with **PC library → Scan QR** on Android, or use **Copy pairing link**. Closing the Windows reader pauses access to PDFs and models. The tunnel stays in the system tray. Click its icon or launch FolioQuest again to resume with the same link. Choose **Sharing → Stop sharing** to disconnect. Android checks the saved connection when you return and retries while the PC status is visible. Restarting the PC or ending the process ends the session and requires a new link. See [pairing instructions](bridge/README.md) for prerequisites. The phone downloads a copy of the selected PDF. Each device keeps its own reading position.
 
-To use Windows providers, turn on **Allow PC models** before **Start sharing**. Pair with the new QR code. In an Android passage, choose **More → Explain → Options → Model → Use PC models**. Pick **Use PC selection** or choose a provider and model. Tap **Ask** to send the question and selected context through the PC. API keys stay on Windows. Anyone with the pairing link can spend provider credit while this option is on.
+Each new OpenTunnel pairing enables **PC models** by default. Anyone with the link can use the configured models and spend provider credit. Keys stay on the PC. Choose **PC models on** to switch to PDFs only before sharing. With no models configured, sharing still works for PDFs. Android loads the PC selection when pairing. To change it, open **Settings → Models**. Changing the shared catalog on Windows requires a new sharing session.
 
 <a id="supported-platforms"></a>
 
@@ -84,6 +84,7 @@ To use Windows providers, turn on **Allow PC models** before **Start sharing**. 
 
 - [Focus mode](docs/user-guide.md#focus-mode) keeps one passage in view. Recall stays optional.
 - **Equations** render offline in passages and explanations. Use `\(x_i^2\)` for inline math or `\[\frac{x\cdot y}{\|x\|\|y\|}\]` for a separate equation. Windows offers **Select LaTeX** for the source. On Android, tap an equation in a passage to enlarge it. PDFs often store positioned glyphs without LaTeX source. Use the original page to check those formulas.
+- [Got it and Recap](docs/user-guide.md#pick-up-the-thread) let you mark an idea and see it alongside what comes next.
 - [Explain selection](docs/user-guide.md#explain-selection) lets you highlight just the words you want help with and add a question.
 - [Resume a paper](docs/user-guide.md#resume-a-paper) from your local history without changing the original PDF.
 - [Explanations](docs/user-guide.md#optional-explanations) can start with one sentence or use earlier passages or the entire paper. Choose a model and review the context before sending.

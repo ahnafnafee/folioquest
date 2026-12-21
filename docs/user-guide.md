@@ -4,9 +4,9 @@
 
 FolioQuest presents a research paper one passage at a time. The Windows reader uses Rust, Rune and PDFium. The Android reader uses Android's built-in PDF renderer. Both can read local files offline.
 
-To pair a phone, open **Library → Pair phone** on Windows. Check the folder and choose **Start sharing**. On Android, use **PC library → Scan QR** or paste the link from **Copy pairing link**. Anyone with the link can browse and download PDFs while sharing is active. While sharing, closing the Windows reader keeps the same link active in the system tray. Click the tray icon or launch FolioQuest again to return. Choose **Sharing → Stop sharing** to disconnect. Android checks the saved connection when you return and retries while the PC status is visible. Restarting the PC or ending the process ends the session and requires a new link. See the Phone Library README for the Python and Node.js setup.
+To pair a phone, open **Library → Pair phone** on Windows. Check the folder and choose **Start sharing**. On Android, use **PC library → Scan QR** or paste the link from **Copy pairing link**. Anyone with the link can browse and download PDFs while sharing is active. Closing the Windows reader pauses access to PDFs and models. The tunnel stays in the system tray. Click its icon or launch FolioQuest again to resume with the same link. Choose **Sharing → Stop sharing** to disconnect. Android checks the saved connection when you return and retries while the PC status is visible. Restarting the PC or ending the process ends the session and requires a new link. See the Phone Library README for the Python and Node.js setup.
 
-To use Windows providers, turn on **Allow PC models** before **Start sharing**. Pair with the new QR code. In an Android passage, choose **More → Explain → Options → Model → Use PC models**. Pick **Use PC selection** or choose a provider and model. Tap **Ask** to send the question and selected context through the PC. API keys stay on Windows. Anyone with the pairing link can spend provider credit while this option is on.
+Each new OpenTunnel pairing enables **PC models** by default. Anyone with the link can use the configured models and spend provider credit. Keys stay on the PC. Choose **PC models on** to switch to PDFs only before sharing. With no models configured, sharing still works for PDFs. Android loads the PC selection when pairing. To change it, open **Settings → Models**. Changing the shared catalog on Windows requires a new sharing session.
 
 **Android 15 and newer**  Install the APK and choose **Open a PDF** to read a document from your phone. To browse the PC library, launch **Start Library.cmd** in the **Phone Library** folder on the PC, then pair using **PC library** on the phone. Reading positions are independent on each device. Open **More** for optional **Recall** or **Explain**. To use **Ask**, configure an OpenAI-compatible provider and model on the phone. The API key lasts for the session. See Android/README.md in the source tree or Phone Library/Android.md in the portable archive for setup.
 
@@ -35,6 +35,12 @@ Windows saves your position as you read. Use **Ctrl+S** or **More → Paper → 
 
 Android keeps up to eight private offline copies within 512 MiB. Use **Recent papers** to switch papers. Removing an entry also removes its offline copy and saved position. The original stays where you opened it. Reading positions are separate on each device.
 
+## Pick up the thread
+
+Tap **Got it** when an idea clicks. The reader saves it with this paper and leaves you on the same passage. Tap again to undo. As you keep reading, use the short cue to bring that idea back alongside the new passage. A shared term is a hint about what to look for, not evidence that the authors made a particular claim.
+
+**Recap** works offline. Use it after an interruption to revisit an earlier idea without moving your reading position. You can keep reading without marking anything or answering questions.
+
 ## Annotate a selection
 
 Drag across a phrase in the Windows reader. On Android, long-press the text, adjust the handles and tap **Annotate**.
@@ -56,7 +62,7 @@ Drag across words on Windows and choose **Explain selection** or press **E**. Pr
 
 ## Optional explanations
 
-Press **E** while reading, or press **D** and then **E** to focus on one part. Choose **Ask** on the left to request an explanation. To change the request first, open **Options** on the right. Choose **What do you need?** to switch to FlowGate or Quick check, **Context** to choose how much text to include, **Model** to select a provider and model, or **Question** to add your own question.
+Choose **Recap** to revisit earlier passages locally. Press **E** to explain the current passage, or press **D** and then **E** to focus on one part. Choose **Ask** to send the displayed context. You can add your own question first. Use **Settings → Models** to configure a provider separately.
 
 Build up shows one step at a time. Use **Next step** and **Previous step** or the arrow keys to move within an answer. **Back** or **Esc** returns to the prior explanation or the reading view that opened it. If a model ignores the requested format, read the plain response and check it against the original.
 
@@ -65,6 +71,8 @@ When FolioQuest detects a figure or table, click the preview or **Enlarge** to i
 Choose **Explain figure** and review the selected provider and context. **Ask with text only** sends the caption and selected text context without the image. For a caption-based explanation, keep the scope at the current passage. **Ask with image** also uploads the preview to the chosen provider. Check the whole preview first, since it can include the entire page. Zooming in does not change what gets sent.
 
 **FlowGate** lets you edit the research question. It asks for a method you might borrow and evidence for or against your hypothesis. **Q** starts a quick check. Pick an answer with 1, 2 or 3 and explain your choice aloud or in the window. Enter reveals the reasoning. Typed practice answers stay in memory and are never included in requests. Press Esc to return.
+
+On Windows, **Settings → Models** lists the current provider’s models. Choose **Change provider** to switch. To connect the Anthropic API, put the absolute path of a local env file in `%LOCALAPPDATA%\FolioQuest\anthropic-key-path.txt`. The env file should contain `CLAUDE_API_KEY` or `ANTHROPIC_API_KEY`. Restart FolioQuest. The first time the file is configured, the reader selects Sonnet 5.5. Later model choices are preserved. Keep the env file private.
 
 The provider menu includes LM Studio, Ollama, a configurable local port and OpenAI. Use Refresh models or enter an exact model ID. Select a text generation model. The local connectors use a loopback server with a compatible /v1/chat/completions endpoint. The default ports are 3002, 11434 and 1234. The hosted connector uses the Responses API. Set OPENAI_API_KEY in the environment before starting the app. FOLIO_LOCAL_API_KEY is optional for local servers.
 

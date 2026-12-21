@@ -23,7 +23,6 @@ pub enum Control {
     Close,
 }
 
-#[derive(Default)]
 pub struct Phone {
     pub open: bool,
     pub allow_models: bool,
@@ -31,6 +30,19 @@ pub struct Phone {
     pub error: Option<String>,
     pub reveal_until: Option<Instant>,
     pub copied: bool,
+}
+
+impl Default for Phone {
+    fn default() -> Self {
+        Self {
+            open: false,
+            allow_models: true,
+            session: None,
+            error: None,
+            reveal_until: None,
+            copied: false,
+        }
+    }
 }
 
 pub struct Session {
@@ -166,6 +178,8 @@ impl Session {
             pairing: None,
             stopping: false,
         };
+        #[cfg(windows)]
+        crate::windows_icon::sharing_tray::bind(Some(writer.clone()));
         // Never block Rune on a large provider menu or a slow phone.
         std::thread::spawn(move || {
             if writeln!(stdin, "{input}").is_err() {
@@ -203,6 +217,8 @@ impl Session {
         Ok(session)
     }
     fn stop(&mut self) {
+        #[cfg(windows)]
+        crate::windows_icon::sharing_tray::bind(None);
         self.stopping = true;
         self.pairing = None;
         // EOF also signals shutdown if the reader exits unexpectedly.
@@ -228,7 +244,7 @@ impl Reader {
             }
             Close => {
                 phone.open = false;
-                phone.allow_models = false;
+                phone.allow_models = true;
                 phone.reveal_until = None;
                 phone.copied = false;
             }
@@ -248,12 +264,12 @@ impl Reader {
                         let menu = phone
                             .allow_models
                             .then(|| Catalog::configured(&self.s.explainer))
-                            .transpose()?;
+                            .flatten();
                         Session::start(folder, menu)
                     }) {
                     Ok(session) => {
                         phone.session = Some(session);
-                        phone.allow_models = false;
+                        phone.allow_models = true;
                         tx.wake_after(Duration::from_millis(50));
                     }
                     Err(e) => phone.error = Some(e),
@@ -465,7 +481,7 @@ fn inline_pairing_lifecycle() {
         .unwrap()
         .parse::<u16>()
         .unwrap();
-    // The very same pairing must work in the tray and after shortcut activation.
+    // Closing pauses even if the Rune frame loop is suspended.
     crate::windows_icon::sharing_tray::exercise_close(|| {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -477,22 +493,29 @@ fn inline_pairing_lifecycle() {
                     .no_proxy()
                     .build()
                     .unwrap();
-                let health = client
-                    .get(format!("http://127.0.0.1:{port}/health"))
-                    .bearer_auth(token)
-                    .send()
-                    .await
-                    .unwrap()
-                    .json::<serde_json::Value>()
-                    .await
-                    .unwrap();
-                assert_eq!(health, serde_json::json!({"ok": true}));
+                wait_health(&client, port, token, 423).await;
             });
     })
     .unwrap();
+    async fn wait_health(client: &reqwest::Client, port: u16, token: &str, expected: u16) {
+        for _ in 0..100 {
+            let health = client
+                .get(format!("http://127.0.0.1:{port}/health"))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap();
+            if health.status().as_u16() == expected {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("Did not observe expected bridge status {expected}");
+    }
     let base = format!("http://127.0.0.1:{port}/v1");
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async{
         let client=reqwest::Client::builder().timeout(Duration::from_secs(10)).no_proxy().build().unwrap();
+        wait_health(&client,port,token,200).await;
         let menu=client.get(format!("{base}/providers")).bearer_auth(token).send().await.unwrap().json::<serde_json::Value>().await.unwrap();
         assert_eq!(menu["selected"]["model"],"fixture");
         let response=client.post(format!("{base}/explain")).bearer_auth(token)

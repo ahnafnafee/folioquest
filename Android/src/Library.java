@@ -51,7 +51,7 @@ final class Library {
         return c;
     }
     enum Status {
-        CHECKING("Checking…"), ONLINE("Online"), OFFLINE("Offline"), REPAIR("Pair again");
+        PAUSED("Paused"), CHECKING("Checking…"), ONLINE("Online"), OFFLINE("Offline"), REPAIR("Pair again");
         final String label;
         Status(String label){this.label=label;}
     }
@@ -62,6 +62,7 @@ final class Library {
                 HttpURLConnection c=open(path,4000,4000);
                 try{
                     int code=c.getResponseCode();
+                    if(code==423)return Status.PAUSED;
                     if(code==401)return Status.REPAIR;
                     // Old bridges have no heartbeat. Avoid enumerating the entire PDF folder.
                     if(!legacy&&code==404)continue;
@@ -93,6 +94,7 @@ final class Library {
                 try(OutputStream sink=c.getOutputStream()){sink.write(body);}
             }
             int code=c.getResponseCode();
+            if(code==423)throw new IOException("PC sharing paused. Reopen FolioQuest on your PC.");
             if(ai&&code==403)throw new IOException("Enable model sharing on your PC, then choose a shared model.");
             if(ai&&code==429)throw new IOException("Your PC is busy. Try again in a moment.");
             if(ai&&code==404)throw new IOException("Update FolioQuest on your PC to share models.");

@@ -310,12 +310,28 @@ impl Reader {
             body = body.child(text(&figure.caption, 16., ink));
         }
         if !explaining {
-            body = body.child(row().justify_center().child(self.btn(
-                cx,
-                "Explain image   E",
-                Cmd::Tutor(crate::tutor::Command::Diagram),
-                false,
-            )));
+            body = body.child(
+                row()
+                    .justify_center()
+                    .child(self.btn(
+                        cx,
+                        "Explain image   E",
+                        Cmd::Tutor(crate::tutor::Command::Diagram),
+                        false,
+                    ))
+                    .when(
+                        book.journal.at > 0 && self.selected_passage().is_none(),
+                        |r| {
+                            r.child(
+                                self.btn(cx, "Recap", Cmd::Show(Panel::Recap), false)
+                                    .key("recap-button"),
+                            )
+                        },
+                    )
+                    .when(self.selected_passage().is_none(), |r| {
+                        r.child(self.got_it(cx))
+                    }),
+            );
         }
         body
     }

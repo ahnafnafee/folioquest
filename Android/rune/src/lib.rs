@@ -39,7 +39,7 @@ fn home(title: &str, progress: &str, paired: bool, d: f32) -> El {
     col()
         .w_full()
         .items_center()
-        .child(stack.child(label("theme", "Theme")))
+        .child(stack.child(label("preferences", "Settings")))
 }
 
 fn reading(progress: &str, body: &str, reference: &str, d: f32) -> El {
@@ -88,6 +88,7 @@ fn tools(position: &str, mode: &str, can_return: bool, d: f32) -> El {
         "prose" | "part" => {
             menu = menu
                 .child(label("explain", "Explain"))
+                .child(label("recap", "Recap"))
                 .child(if mode == "part" {
                     label("whole", "Full passage")
                 } else {
@@ -106,13 +107,13 @@ fn tools(position: &str, mode: &str, can_return: bool, d: f32) -> El {
                 .child(label("restart", "Reread page"))
                 .child(label("contents", "Contents"))
                 .child(label("annotations", "Annotations"))
-                .child(label("theme", "Theme"));
+                .child(label("preferences", "Settings"));
         }
         _ => {
             menu = menu
                 .child(label("contents", "Contents"))
                 .child(label("annotations", "Annotations"))
-                .child(label("theme", "Theme"))
+                .child(label("preferences", "Settings"))
         }
     }
     menu.child(label("navigation-rule", ""))
@@ -127,6 +128,7 @@ fn settings(size: &str, d: f32) -> El {
         .padding(12. * d)
         .w_full()
         .child(label("menu-title", "Reading settings"))
+        .child(label("models", "Models"))
         .child(label("theme", "Theme"))
         .child(label("font-size", &format!("Text size · {current} sp")));
     if current <= 34 {
@@ -460,6 +462,7 @@ mod tests {
     }
     #[test]
     fn home_reflows_with_history_and_host_measurements() {
+        assert!(keys(&settings("22", 1.)).contains(&"models".into()));
         let empty = home("", "", false, 1.);
         assert!(!keys(&empty).iter().any(|s| s == "resume"));
         let full = home("Long title", "Page 5", true, 1.);
@@ -477,7 +480,7 @@ mod tests {
         assert_eq!(rect("title")[3] - rect("title")[1], 100);
         assert!(rect("resume")[3] <= rect("resume-card")[3]);
         assert!(rect("resume-card")[3] < rect("open")[1]);
-        assert!(rect("theme")[3] <= bounds[3]);
+        assert!(rect("preferences")[3] <= bounds[3]);
     }
     #[test]
     fn flexible_android_controls_receive_remaining_space() {
@@ -516,6 +519,10 @@ mod tests {
             assert_eq!(
                 nodes.contains(&"explain".into()),
                 matches!(mode, "part" | "prose")
+            );
+            assert_eq!(
+                nodes.contains(&"recap".into()),
+                nodes.contains(&"explain".into())
             );
             assert_eq!(nodes.contains(&"whole".into()), mode == "part");
         }

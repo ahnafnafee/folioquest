@@ -17,3 +17,4 @@ __pycache__/
 !/tests/layout.pdf
 !/tests/locked.pdf
 !/tests/rotated.pdf
+.credentials/

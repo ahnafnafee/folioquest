@@ -69,9 +69,20 @@ impl Default for Config {
 }
 impl Config {
     pub fn normalize(&mut self) {
+        if crate::providers::anthropic_route().is_some() {
+            self.apply_provider_default();
+        }
         self.provider %= 4;
         self.scope %= SCOPES.len();
         self.task %= TASKS.len();
+    }
+    fn apply_provider_default(&mut self) {
+        use crate::providers::{ANTHROPIC, DEFAULT_MODEL};
+        // Seed once, so changing providers in Settings survives the next launch.
+        if !self.chosen.contains_key(ANTHROPIC) {
+            self.imported = ANTHROPIC.into();
+            self.chosen.insert(ANTHROPIC.into(), DEFAULT_MODEL.into());
+        }
     }
     pub fn cloud(&self) -> bool {
         self.imported.is_empty() && self.provider == 3
@@ -834,4 +845,29 @@ mod tests {
         );
         assert!(text.len() > 20);
     }
+}
+
+#[test]
+fn provider_default_preserves_later_choices() {
+    let mut cfg = Config::default();
+    cfg.apply_provider_default();
+    assert_eq!(cfg.model(), crate::providers::DEFAULT_MODEL);
+    cfg.imported.clear();
+    cfg.provider=1;
+    let mut restored:Config=serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+    restored.apply_provider_default();
+    assert!(restored.imported.is_empty());
+    assert_eq!(restored.provider,1);
+}
+
+#[test]
+#[ignore = "Requires a configured local credential and network access. Lists models only."]
+fn configured_model_is_available() {
+    let mut cfg = Config::default();
+    cfg.normalize();
+    cfg.route=crate::providers::anthropic_route();
+    assert!(cfg.route.is_some());
+    let (_sender,rx)=async_channel::bounded(1);
+    let Ok(Reply::Models(list))=run(cfg.clone(),None,rx) else{panic!("Model discovery failed")};
+    assert!(list.iter().any(|id|id==cfg.model()));
 }

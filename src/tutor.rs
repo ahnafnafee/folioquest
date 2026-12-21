@@ -15,6 +15,7 @@ pub enum Command {
     SelectionScope(Option<usize>),
     Diagram,
     SendImage,
+    AskQuestion,
     Original,
     Details,
     Options,
@@ -106,11 +107,11 @@ fn progressive_sections_keep_the_answer_and_never_push_history() {
 impl Reader {
     pub fn tutor_action(&mut self, c: Command, tx: &mut Tx) {
         use Command::*;
-        let Some(book) = &self.book else { return };
+        let book = self.book.as_ref();
         let selection = if matches!(c, Selection) {
             let Some(text) = self
                 .selected_passage()
-                .filter(|s| !s.trim().is_empty() && !book.current().blank)
+                .filter(|s| !s.trim().is_empty() && book.is_some_and(|b| !b.current().blank))
             else {
                 return;
             };
@@ -155,6 +156,7 @@ impl Reader {
                 return;
             }
             Open | Check | Diagram | Selection => {
+                let Some(book) = book else { return };
                 let check = matches!(c, Check);
                 let diagram = matches!(c, Diagram);
                 if diagram && book.diagram().is_none() {
@@ -236,25 +238,26 @@ impl Reader {
                 self.edit.clear();
             }
             Models => {
+                t.reset();
+                t.routes = providers::routes();
+                cfg.route = t.routes.iter().find(|r| r.id == cfg.imported).cloned();
+                t.models = cfg
+                    .route
+                    .as_ref()
+                    .map(|r| r.models.clone())
+                    .unwrap_or_default();
                 self.panel = Panel::Models;
                 self.edit.clear();
                 return;
             }
             Model(id) => {
                 t.set_options(false);
-                if cfg.model() == id.trim() {
-                    self.panel = Panel::Explain;
-                    self.edit.clear();
-                    return;
-                }
-                t.remember(cfg, false);
                 if cfg.imported.is_empty() {
                     cfg.models[cfg.provider] = id
                 } else {
                     cfg.chosen.insert(cfg.imported.clone(), id);
                 }
-                self.panel = Panel::Explain;
-                self.edit.clear();
+                self.change(Panel::Settings, tx);
             }
             Edit(field) => {
                 t.field = Some(field);
@@ -263,6 +266,11 @@ impl Reader {
                     "research" => cfg.research.clone(),
                     _ => t.question.clone(),
                 };
+                return;
+            }
+            AskQuestion => {
+                self.tutor_action(Save, tx);
+                self.tutor_action(Send, tx);
                 return;
             }
             Save => {
@@ -322,7 +330,11 @@ impl Reader {
             }
             Back => {
                 if t.field.take().is_none() {
-                    self.panel = Panel::Explain
+                    self.panel = match self.panel {
+                        Panel::Providers => Panel::Models,
+                        Panel::Models => Panel::Settings,
+                        _ => Panel::Explain,
+                    };
                 }
                 self.edit.clear();
                 return;
@@ -344,6 +356,7 @@ impl Reader {
                 cfg.scope = n
             }
             Task(n) => {
+                let Some(book) = book else { return };
                 if !select_task(t, cfg, n, book.guide().is_some()) {
                     return;
                 }
@@ -389,9 +402,10 @@ impl Reader {
                 }
                 let prompt = if matches!(c, Send | SendImage) {
                     if cfg.model().is_empty() {
-                        self.panel = Panel::Models;
+                        t.error = "Choose a model in Settings first.".into();
                         return;
                     }
+                    let Some(book) = book else { return };
                     let input = Input::for_book(book, cfg, t);
                     if t.diagram {
                         let Some(d) = book.diagram() else {
@@ -475,4 +489,68 @@ impl Reader {
         self.sync_field(tx);
         true
     }
+}
+
+#[test]
+fn model_settings_work_without_opening_a_paper() {
+    use Command::*;
+    use rune::{Env, Runtime};
+    let mut reader = crate::sample_reader();
+    reader.book = None;
+    reader.panel = Panel::Settings;
+    let mut rt = Runtime::new(
+        reader,
+        Reader::view,
+        (760., 560.),
+        Env {
+            scale: 1.5,
+            system_dark: false,
+        },
+    );
+    rt.frame(0.);
+    assert!(rt.presented("settings-models").is_some());
+    rt.update(|r, tx| {
+        r.tutor_action(Models, tx);
+        r.sync_field(tx);
+    });
+    rt.frame(0.1);
+    assert!(rt.presented("reader-input").is_some());
+    rt.update(|r, tx| {
+        r.tutor_action(Providers, tx);
+        r.tutor_action(Select(1), tx);
+        r.tutor_action(Model("fixture".into()), tx);
+        assert!(r.panel == Panel::Settings);
+        assert_eq!(r.s.explainer.model(), "fixture");
+    });
+}
+
+#[test]
+fn recap_keeps_the_current_reading_location() {
+    use rune::{Env, Runtime};
+    let mut reader = crate::sample_reader();
+    let book = reader.book.as_mut().unwrap();
+    book.ps.push(book.ps[0].clone());
+    book.ps[1].text = "Current passage".into();
+    book.journal.toggle_understood();
+    book.journal.at = 1;
+    reader.s.mode = 3;
+    let mut rt = Runtime::new(
+        reader,
+        Reader::view,
+        (760., 560.),
+        Env {
+            scale: 1.5,
+            system_dark: false,
+        },
+    );
+    rt.frame(0.);
+    assert!(rt.presented("recap-button").is_some());
+    assert!(rt.presented("got-it").is_some());
+    assert!(rt.presented("idea-cue").is_some());
+    rt.update(|r, tx| r.change(Panel::Recap, tx));
+    rt.frame(0.1);
+    assert!(rt.presented("recap-heading").is_some());
+    rt.update(|r, tx| r.change(Panel::Read, tx));
+    assert_eq!(rt.state.book.as_ref().unwrap().journal.at, 1);
+    assert!(rt.state.tutor_pending.is_none());
 }

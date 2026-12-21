@@ -412,6 +412,15 @@ public final class Reader extends Activity {
             }finally{temp.delete();}
         });
     }
+    void preferences(){
+        Dialog d=new Dialog(this);
+        LinearLayout panel=stack(18);
+        panel.setBackground(shape(palette.paper,28));
+        panel.addView(text("Settings",22,palette.ink,true));
+        action(panel,"Models",R.drawable.ic_pc,false,()->{d.dismiss();Ask.settings(this);});
+        action(panel,"Theme",R.drawable.ic_palette,false,()->{d.dismiss();themeMenu();});
+        showMenu(d,panel);
+    }
     void fontMenu(){
         Dialog picker=new Dialog(this);
         picker.setOnCancelListener(d->more());
@@ -469,7 +478,22 @@ public final class Reader extends Activity {
             Library l=new Library(link,(getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)!=0);
             Catalog rows=LibraryView.parse(l.list());
             LibraryView.restore(this,rows,libraryQuery);
-            return ()->{library=l;papers=rows;prefs.edit().putString("pair",link).apply();list();};
+            android.content.SharedPreferences.Editor save=prefs.edit().putString("pair",link);
+            if(!link.equals(prefs.getString("pair",""))){
+                save.remove("askPair").remove("askPcProvider").remove("askPcName").remove("askPcModel");
+                // A PDF-only bridge must still work when model sharing is disabled.
+                try{
+                    Library.Catalog catalog=l.providers();
+                    for(Library.Provider provider:catalog.providers){
+                        if(provider.id.equals(catalog.selectedId)){
+                            save.putString("askPair",l.pairingId()).putString("askPcProvider",provider.id)
+                                .putString("askPcName",provider.name).putString("askPcModel",catalog.selectedModel);
+                            break;
+                        }
+                    }
+                }catch(IOException ignored){}
+            }
+            return ()->{library=l;papers=rows;save.apply();list();};
         });
     }
     void list(){new LibraryView(this,papers);}
@@ -771,6 +795,50 @@ public final class Reader extends Activity {
     boolean damagedPassage(){
         return !passages.isEmpty()&&Passages.showPrinted(passages.get(pos));
     }
+    private String learnedPaper;
+    private Learned learned;
+    Learned ideas(){
+        if(!key.equals(learnedPaper)){
+            learnedPaper=key;
+            try{learned=Learned.decode(prefs.getString(key+"learned","[]"));}
+            catch(org.json.JSONException invalid){learned=null;notice("Could not load your saved ideas.");}
+        }
+        return learned;
+    }
+    private void ideaControls(LinearLayout container){
+        View previous=container.findViewWithTag("idea-controls");
+        if(previous!=null)container.removeView(previous);
+        Learned log=ideas();
+        if(log==null||part>=0)return;
+        String text=passages.get(pos);
+        boolean marked=log.marked(page,pos);
+        Learned.Idea last=log.previous(page,pos);
+        LinearLayout controls=stack(0);
+        controls.setTag("idea-controls");
+        controls.setGravity(Gravity.CENTER);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        if(last!=null){
+            TextView cue=text(Learned.cue(last,text),15,palette.accent,false);
+            cue.setSingleLine();cue.setEllipsize(TextUtils.TruncateAt.END);
+            cue.setGravity(Gravity.CENTER_VERTICAL);cue.setMinimumHeight(dp(48));
+            cue.setPadding(dp(8),0,dp(8),0);
+            cue.setContentDescription("Recap · "+cue.getText());
+            cue.setOnClickListener(v->new Ask(this).recap());
+            controls.addView(cue,new LinearLayout.LayoutParams(0,WRAP,1));
+        }
+        String label=(marked?"Undo":"Got it")+(log.count()==0?"":" · "+log.count());
+        Button toggle=button(label,marked?R.drawable.ic_check:0,false,()->{
+            log.toggle(page,pos,text);
+            prefs.edit().putString(key+"learned",log.encode()).apply();
+            ideaControls(container);
+        });
+        if(!marked)toggle.setText(label);
+        toggle.setBackgroundColor(Color.TRANSPARENT);
+        toggle.setContentDescription((marked?"Undo Got it":"Got it")+" · "+log.count()+" ideas understood");
+        toggle.setSelected(marked);
+        controls.addView(toggle,WRAP,WRAP);
+        container.addView(controls,1,new LinearLayout.LayoutParams(FILL,WRAP));
+    }
     void changePassage(){
         // Reuse the text panel between passages. Rebuild the screen when
         // entering or leaving an image so late bitmap callbacks are retired.
@@ -805,6 +873,7 @@ public final class Reader extends Activity {
                 root.getChildAt(1).scrollTo(0,0);
                 readingPanel.changePassage(progress,body,ref==null?"":ref);
             }
+            ideaControls((LinearLayout)readingPanel.getParent());
             annotations.decorate((LinearLayout)readingPanel.getParent(),readingPanel.passageView());
         }
     }
