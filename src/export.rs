@@ -8,6 +8,29 @@ fn html(t: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
+fn marked_text(text: &str, annotations: &[&Annotation]) -> String {
+    let mut ranges: Vec<_> = annotations
+        .iter()
+        .filter_map(|a| a.anchored(text))
+        .collect();
+    ranges.sort_unstable_by_key(|range| range.start);
+    let mut ranges = ranges.into_iter().peekable();
+    let mut output = String::new();
+    let mut end = 0;
+    while let Some(mut range) = ranges.next() {
+        while let Some(next) = ranges.next_if(|r| r.start <= range.end) {
+            range.end = range.end.max(next.end);
+        }
+        output.push_str(&html(&text[end..range.start]));
+        output.push_str("<mark>");
+        end = range.end;
+        output.push_str(&html(&text[range]));
+        output.push_str("</mark>");
+    }
+    output.push_str(&html(&text[end..]));
+    output
+}
+
 pub fn export(
     file: &std::path::Path,
     name: &str,
@@ -46,6 +69,10 @@ pub fn export(
         f,
         r#"<nav><button onclick="step(-1)">Back</button> <button onclick="step(1)">Next</button> <button onclick="source()">Original PDF</button> <button onclick="print()">Print / PDF</button></nav><small>Reading copy · Original figures and layout are in the attached PDF. Check OCR and equations against it.</small>"#
     )?;
+    let mut annotations = std::collections::BTreeMap::<usize, Vec<&Annotation>>::new();
+    for a in &j.annotations {
+        annotations.entry(a.passage).or_default().push(a);
+    }
     let mut last = usize::MAX;
     for (n, p) in ps.iter().enumerate() {
         if last != p.page {
@@ -61,12 +88,25 @@ pub fn export(
                 }
             )?
         }
+        let marks = annotations.remove(&n).unwrap_or_default();
         write!(
             f,
             "<p tabindex='0' data-page='{}'>{}</p>",
             p.page + 1,
-            html(&p.text)
+            marked_text(&p.text, &marks)
         )?;
+        for a in marks {
+            write!(
+                f,
+                "<aside><strong>{}</strong> · “{}”",
+                a.kind.label(),
+                html(&a.quote)
+            )?;
+            if !a.body.is_empty() {
+                write!(f, "<br>{}", html(&a.body).replace('\n', "<br>"))?;
+            }
+            write!(f, "</aside>")?;
+        }
         if let Some(note) = j.notes.get(&n) {
             write!(f, "<aside>Note · {}</aside>", html(note))?
         }
@@ -98,6 +138,15 @@ fn reading_copy_contains_source_and_escapes_paper() {
     let pdf = include_bytes!("../tests/layout.pdf");
     let mut j = Journal::default();
     j.notes.insert(0, "<my note>".into());
+    for (range, quote) in [(0..5, "First"), (3..10, "st page")] {
+        j.annotations.push(Annotation {
+            passage: 0,
+            range,
+            quote: quote.into(),
+            kind: AnnotationKind::Comment,
+            body: "<unsafe> & useful".into(),
+        });
+    }
     let ps = parse(&["First page. <script>bad()</script>".into()], &j);
     export(&dest, "sample", &ps, &Settings::default(), pdf, &j).unwrap();
     let s = std::fs::read_to_string(dest).unwrap();
@@ -107,6 +156,8 @@ fn reading_copy_contains_source_and_escapes_paper() {
     assert!(FONTS.contains(&"Verdana"));
     assert!(!s.contains("<script>bad()"));
     assert!(s.contains("&lt;my note&gt;"));
+    assert!(s.contains("<mark>First page</mark>."));
+    assert_eq!(s.matches("&lt;unsafe&gt; &amp; useful").count(), 2);
 }
 
 #[test]

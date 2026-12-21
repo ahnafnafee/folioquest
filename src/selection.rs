@@ -11,9 +11,9 @@ const PASSAGE: &str = "passage-text";
 
 #[derive(Default)]
 pub(crate) struct PassageSelection {
-    range: Range<usize>,
+    pub(crate) range: Range<usize>,
     pub(crate) dragging: bool,
-    raw_math: bool,
+    pub(crate) raw_math: bool,
 }
 
 impl PassageSelection {
@@ -33,6 +33,18 @@ impl Reader {
         let Some(book) = &self.book else { return false };
         if book.current().blank {
             return false;
+        }
+        if self.selected_passage().is_some() && !e.mods.cmd {
+            use crate::model::AnnotationKind::*;
+            let kind = match &e.key {
+                Key::Text(t) if t.eq_ignore_ascii_case("b") => Some(Bookmark),
+                Key::Text(t) if t.eq_ignore_ascii_case("n") => Some(Sticky),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                self.action(self.mark_selection(kind), tx);
+                return true;
+            }
         }
         if e.is_command('a') {
             tx.select_all_text(PASSAGE);
@@ -97,6 +109,7 @@ impl Reader {
             .color(Color::srgb(PALETTES[self.s.theme].3))
             .selectable(true)
             .selection_style(highlight(self.s.theme));
+        let passage = self.highlight_annotations(passage);
         let group = col()
             .w_full()
             .selection_group(true)

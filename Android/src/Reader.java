@@ -713,15 +713,17 @@ public final class Reader extends Activity {
             });
             return img;
     }
+    final AnnotationView annotations=new AnnotationView(this);
     void enableSelection(TextView body){
         body.setTextIsSelectable(true);
         body.setHighlightColor(0x44000000|(palette.accent&0xffffff));
         // Use the native handles and toolbar without handing paper text to a classifier.
         body.setTextClassifier(android.view.textclassifier.TextClassifier.NO_OP);
-        int explain=View.generateViewId();
+        int explain=View.generateViewId(),annotate=View.generateViewId();
         body.setCustomSelectionActionModeCallback(new ActionMode.Callback(){
             @Override public boolean onCreateActionMode(ActionMode mode,Menu menu){
                 selectionMode=mode;
+                menu.add(Menu.NONE,annotate,0,"Annotate").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
                 menu.add(Menu.NONE,explain,0,"Explain selection").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
                 return true;
             }
@@ -730,13 +732,14 @@ public final class Reader extends Activity {
                 if(selectionMode==mode)selectionMode=null;
             }
             @Override public boolean onActionItemClicked(ActionMode mode,MenuItem item){
-                if(item.getItemId()!=explain)return false;
+                if(item.getItemId()!=explain&&item.getItemId()!=annotate)return false;
                 int start=body.getSelectionStart(),end=body.getSelectionEnd();
                 if(start<0||end<0||start==end)return false;
                 String text=body.getText().subSequence(Math.min(start,end),Math.max(start,end)).toString().trim();
-                if(text.isEmpty()){notice("Select some words to explain.");return true;}
+                if(text.isEmpty()){notice("Select some words first.");return true;}
                 mode.finish();
-                Ask.forSelection(Reader.this,text).show();
+                if(item.getItemId()==annotate)annotations.choose(start,end);
+                else Ask.forSelection(Reader.this,text).show();
                 return true;
             }
         });
@@ -765,7 +768,7 @@ public final class Reader extends Activity {
             }
         });
     }
-    private boolean damagedPassage(){
+    boolean damagedPassage(){
         return !passages.isEmpty()&&Passages.showPrinted(passages.get(pos));
     }
     void changePassage(){
@@ -802,6 +805,7 @@ public final class Reader extends Activity {
                 root.getChildAt(1).scrollTo(0,0);
                 readingPanel.changePassage(progress,body,ref==null?"":ref);
             }
+            annotations.decorate((LinearLayout)readingPanel.getParent(),readingPanel.passageView());
         }
     }
     void move(int dir){

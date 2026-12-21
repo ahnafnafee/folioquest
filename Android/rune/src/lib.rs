@@ -96,6 +96,7 @@ fn tools(position: &str, mode: &str, can_return: bool, d: f32) -> El {
                 .child(label("recall", "Recall this passage"))
                 .child(label("section-rule", ""))
                 .child(label("contents", "Contents"))
+                .child(label("annotations", "Annotations"))
                 .child(label("page", "Page view"))
                 .child(label("settings", "Reading settings"));
         }
@@ -104,11 +105,13 @@ fn tools(position: &str, mode: &str, can_return: bool, d: f32) -> El {
                 .child(label("passage", "Read passage"))
                 .child(label("restart", "Reread page"))
                 .child(label("contents", "Contents"))
+                .child(label("annotations", "Annotations"))
                 .child(label("theme", "Theme"));
         }
         _ => {
             menu = menu
                 .child(label("contents", "Contents"))
+                .child(label("annotations", "Annotations"))
                 .child(label("theme", "Theme"))
         }
     }
@@ -507,6 +510,7 @@ mod tests {
             );
             assert!(!nodes.contains(&"document".into()));
             assert!(nodes.contains(&"contents".into()));
+            assert!(nodes.contains(&"annotations".into()));
             assert!(!nodes.contains(&"return-spot".into()));
             assert!(keys(&tools("Page 2", mode, true, 1.)).contains(&"return-spot".into()));
             assert_eq!(

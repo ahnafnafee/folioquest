@@ -8,7 +8,9 @@ Tap the page and passage counter or choose **More → Contents**. **Pages** show
 
 Swipe left across a passage to advance and right to go back. Scroll vertically to read long passages. Start away from the screen edges. Swipes pause during text selection.
 
-Long-press a word in a passage or phrase, adjust the selection handles, then tap **Explain selection**. The highlighted text is the default context. Add an optional question and tap **Ask** when ready.
+Long-press a word in a passage or phrase and adjust the selection handles. Tap **Annotate** to highlight or bookmark the quote, add a comment, or pin a sticky note. Sticky notes show a preview below the passage. Tap that preview or **More → Annotations** to review, edit, or remove saved items. Choose **Go to passage** to jump back to the quote. Annotations stay on this device, separate from the original PDF, and reappear when you reopen the same file.
+
+For an explanation, tap **Explain selection** in the selection toolbar. The highlighted text is the default context. Add an optional question and tap **Ask** when ready.
 
 Choose **Theme** on the home screen or **More → Reading settings → Theme** while reading. In the original page view, choose **More → Theme**. The thirteen color choices match Windows, including high-contrast and blue variants. Your phone remembers its choice. Original PDF pages keep their printed colors.
 

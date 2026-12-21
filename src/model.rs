@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ops::Range,
     path::PathBuf,
 };
 #[derive(Clone, Debug)]
@@ -10,6 +11,51 @@ pub struct Passage {
     pub heading: String,
     pub blank: bool,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AnnotationKind {
+    Highlight,
+    Bookmark,
+    Comment,
+    Sticky,
+}
+
+impl AnnotationKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Highlight => "Highlight",
+            Self::Bookmark => "Bookmark",
+            Self::Comment => "Comment",
+            Self::Sticky => "Sticky note",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Annotation {
+    pub passage: usize,
+    /// UTF-8 byte offsets in the extracted passage.
+    pub range: Range<usize>,
+    pub quote: String,
+    pub kind: AnnotationKind,
+    pub body: String,
+}
+
+impl Annotation {
+    pub fn anchored(&self, text: &str) -> Option<Range<usize>> {
+        if self.quote.trim().is_empty() {
+            return None;
+        }
+        if text.get(self.range.clone()) == Some(self.quote.as_str()) {
+            return Some(self.range.clone());
+        }
+        // A change in extraction can move the quote. Avoid guessing when it
+        // appears more than once, including overlapping occurrences.
+        let start = text.find(&self.quote)?;
+        (text.rfind(&self.quote) == Some(start)).then_some(start..start + self.quote.len())
+    }
+}
+
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Journal {
@@ -22,6 +68,7 @@ pub struct Journal {
     pub pin: Option<usize>,
     pub marks: BTreeSet<usize>,
     pub notes: BTreeMap<usize, String>,
+    pub annotations: Vec<Annotation>,
     pub found: BTreeSet<usize>,
     pub ocr: BTreeMap<usize, String>,
     pub path: PathBuf,
@@ -449,6 +496,30 @@ pub fn remap(j: &mut Journal, old: &[Passage], new: &[Passage]) {
         s.push_str(v)
     }
     j.notes = notes;
+    for annotation in &mut j.annotations {
+        let prior = old.get(annotation.passage);
+        annotation.passage = map(annotation.passage);
+        let candidate = &new[annotation.passage];
+        if prior.is_some_and(|p| p.text == candidate.text) {
+            continue;
+        }
+        // OCR can split a passage. Only follow the quote within its page.
+        // Keep the original quote and note even if the text disappeared.
+        let start = new.partition_point(|p| p.page < candidate.page);
+        let mut matches = new
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take_while(|(_, p)| p.page == candidate.page)
+            .filter(|(_, p)| p.text.contains(&annotation.quote));
+        if let Some((index, passage)) = matches.next()
+            && matches.next().is_none()
+            && let Some(range) = annotation.anchored(&passage.text)
+        {
+            annotation.passage = index;
+            annotation.range = range;
+        }
+    }
 }
 fn keys(s: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -625,6 +696,32 @@ mod tests {
         );
         assert_eq!(links(&ps, 1)[0].0, 0);
         assert!(challenge(&ps, 1).unwrap().0.contains("_____"))
+    }
+    #[test]
+    fn annotation_offsets_survive_reopening_and_extraction_changes() {
+        let mut j: Journal = serde_json::from_str(r#"{"at":1}"#).unwrap();
+        assert!(j.annotations.is_empty());
+        let a = Annotation {
+            passage: 1,
+            range: 3..5,
+            quote: "β".into(),
+            kind: AnnotationKind::Sticky,
+            body: "Why this coefficient?".into(),
+        };
+        assert_eq!(a.anchored("β β"), Some(3..5));
+        assert_eq!(a.anchored("new β"), Some(4..6));
+        assert_eq!(a.anchored("ββ"), None);
+        assert_eq!(a.anchored("missing"), None);
+        j.annotations.push(a.clone());
+        let mut saved: Journal = serde_json::from_str(&serde_json::to_string(&j).unwrap()).unwrap();
+        assert_eq!(saved.annotations, [a]);
+        let old = parse(&["β.".into(), "xx β.".into()], &saved);
+        let new = parse(&["β. Added.".into(), "Intro. New β.".into()], &saved);
+        remap(&mut saved, &old, &new);
+        let mark = &saved.annotations[0];
+        assert_eq!(mark.passage, 3);
+        assert_eq!(mark.range, 4..6);
+        assert_eq!(&new[mark.passage].text[mark.range.clone()], "β");
     }
     #[test]
     fn ocr_keeps_place() {

@@ -35,7 +35,11 @@ impl Reader {
         match self.panel {
             Panel::Library => Some("Search library"),
             Panel::Find => Some("Find in paper"),
-            Panel::Note => Some("Passage note"),
+            Panel::Note => Some(
+                self.annotation_draft
+                    .as_ref()
+                    .map_or("Passage note", |(_, a)| a.kind.label()),
+            ),
             Panel::Password => Some("PDF password"),
             Panel::Recall if !self.visible => Some("Your recall"),
             _ if self.tutor.field.is_some() => Some(match self.tutor.field {

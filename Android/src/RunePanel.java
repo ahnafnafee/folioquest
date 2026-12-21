@@ -44,6 +44,7 @@ final class RunePanel extends ViewGroup {
         return child.getMeasuredHeight();
     }
     private void place(int[] rectangles){bounds=rectangles;}
+    MathProse passageView(){return passage;}
     boolean hasTextSelection(){return passage!=null&&passage.hasSelection();}
     boolean touchesGuide(MotionEvent event){
         if(guide==null)return false;
@@ -223,6 +224,7 @@ final class RunePanel extends ViewGroup {
                     r.part=r.part<0?0:-1;r.changePassage();
                 });
             case "recall":return action(value,R.drawable.ic_brain,false,()->r.recall(false));
+            case "annotations":return action(value,R.drawable.ic_bookmark,false,r.annotations::list,true);
             case "contents":return action(value,R.drawable.ic_passage,false,r::contents,true);
             case "return-spot":return action(r.returnLabel(),R.drawable.ic_back,false,r::returnSpot);
             case "page":return action(value,R.drawable.ic_page,false,()->r.toolsMenu(true),true);

@@ -1,5 +1,8 @@
 #[path = "contents.rs"]
 mod contents;
+#[path = "annotations.rs"]
+mod annotations;
+pub(crate) use annotations::MarkAction;
 #[path = "diagram_view.rs"]
 mod diagram_view;
 #[path = "library_view.rs"]
@@ -986,7 +989,7 @@ impl Reader {
                     Bookmark,
                 ))
                 .child(entry("Write note   N", Show(Panel::Note)))
-                .child(entry("Saved notes", Show(Panel::Notes)))
+                .child(entry("Annotations & notes", Show(Panel::Notes)))
                 .child(entry("Export", Show(Panel::Export)));
             if let Some(start) = abstract_start(&b.ps).filter(|&start| start != i) {
                 paper = paper.child(entry("Go to abstract", Jump(start)));
@@ -1090,7 +1093,9 @@ impl Reader {
  let label_only=b.diagram().is_some_and(|d| d.caption.starts_with(p.text.trim()) && p.text.trim().len()<=d.label.len()+2);
  if self.s.mode==3{
  if !label_only{body=body.child(self.selectable_passage(cx, width).w(width).py(12.));}
- if b.diagram().is_some(){if selecting{body=body.child(row().justify_center().child(explain()))}return body.child(self.diagram_view(cx,width,false))}
+ if selecting{body=body.child(self.annotation_tools(cx,explain()))}else{body=self.passage_annotations(cx, body)}
+ if b.diagram().is_some(){return body.child(self.diagram_view(cx,width,false))}
+ if selecting{return body}
  let action = explain();
  return body.child(row().w(width).justify_center().child(action))
  }
@@ -1108,7 +1113,9 @@ impl Reader {
  if !label_only{body=body.child(rune::row().h(2.).fill(rgb(soft))).child(self.selectable_passage(cx, width).border_sides([0.,0.,0.,4.],rgb(accent)).pl(16.));}
  if b.diagram().is_some(){body=body.child(self.diagram_view(cx,width,false))}
  if let Some(note)=j.notes.get(&i){body=body.child(text(format!("My note   ·   {note}"),16.,ink).fill(rgb(soft)).padding(12.).radius(10.))}
- if self.s.mode!=1||selecting{
+ if selecting{return body.child(self.annotation_tools(cx,explain()))}
+ body=self.passage_annotations(cx,body);
+ if self.s.mode!=1{
  let mut actions=row().justify_center();
  if b.diagram().is_none()||selecting{actions=actions.child(explain())}
  if self.s.mode==0 {
@@ -1118,6 +1125,7 @@ impl Reader {
  }
  }
  Panel::Find|Panel::Note=>{
+ if self.panel==Panel::Note && self.annotation_draft.is_some(){return body.child(self.annotation_editor(cx))}
  let find=self.panel==Panel::Find;
  body=body.child(text(if find{"Find words or #page"}else{"A note for this passage"},25.,ink))
  .child(text("Ctrl+A selects all. Enter confirms.",15.,muted))
@@ -1133,8 +1141,8 @@ impl Reader {
  }else if !find{body=body.child(text(&p.text,17.,muted))}
  }
  Panel::Notes=>{
- body=body.child(text("Saved places & notes",25.,ink));
- if j.marks.is_empty()&&j.notes.is_empty(){body=body.child(text("While reading, press B to bookmark a passage or N to write a note.",16.,muted))}
+ body=body.child(text("Annotations & notes",25.,ink)).child(self.annotation_list(cx));
+ if j.marks.is_empty()&&j.notes.is_empty()&&j.annotations.is_empty(){body=body.child(text("Select text to highlight, bookmark, comment or add a sticky note. Press B or N without a selection to save the whole passage.",16.,muted))}
  for k in 0..b.ps.len(){if j.marks.contains(&k)||j.notes.contains_key(&k){body=body.child(nav(k));if let Some(note)=j.notes.get(&k){body=body.child(text(note,16.,ink))}}}
  }
  Panel::Help=>{

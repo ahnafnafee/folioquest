@@ -35,6 +35,19 @@ Windows saves your position as you read. Use **Ctrl+S** or **More → Paper → 
 
 Android keeps up to eight private offline copies within 512 MiB. Use **Recent papers** to switch papers. Removing an entry also removes its offline copy and saved position. The original stays where you opened it. Reading positions are separate on each device.
 
+## Annotate a selection
+
+Drag across a phrase in the Windows reader. On Android, long-press the text, adjust the handles and tap **Annotate**.
+
+- **Highlight** adds a gold background.
+- **Bookmark** underlines the selection and saves a place to revisit.
+- **Comment** keeps your thoughts with the quote in the annotations list.
+- **Sticky note** highlights the quote and shows a note below the passage.
+
+On Windows, use **More → Paper → Annotations & notes**. On Android, use **More → Annotations**. Choose an entry to return to the passage, edit your writing or remove the annotation. With text selected on Windows, **B** bookmarks the quote and **N** writes a sticky note.
+
+Annotations stay on this device and leave the original PDF unchanged. Windows includes them in exported HTML. Pairing a phone shares the PDF, so your annotations stay private to each device.
+
 ## Explain selection
 
 Drag across words on Windows and choose **Explain selection** or press **E**. Press **Esc** to clear the highlight. On Android, long-press a word, adjust the handles and choose **Explain selection**. Add a question if you want, check the model and context, then choose **Ask**. The default context is the selected text alone.

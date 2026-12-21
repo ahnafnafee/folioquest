@@ -50,6 +50,7 @@ enum Panel {
 }
 #[derive(Clone)]
 enum Action {
+    Annotate(view::MarkAction),
     Tutor(tutor::Command),
     ResumeOrigin,
     Home,
@@ -95,6 +96,8 @@ enum Work {
 }
 struct Reader {
     phone: phone::Phone,
+    pending_remove: Option<usize>,
+    annotation_draft: Option<(Option<usize>, Annotation)>,
     pub passage_selection: selection::PassageSelection,
     pub diagram_cache: view::DiagramCache,
     tutor: explain::Session,
@@ -183,6 +186,8 @@ impl Reader {
         s.width = s.width.clamp(460, 1050);
         Self {
             phone: Default::default(),
+            pending_remove: None,
+            annotation_draft: None,
             passage_selection: Default::default(),
             diagram_cache: Default::default(),
             tutor: Default::default(),
@@ -444,6 +449,7 @@ impl Reader {
         );
     }
     fn change(&mut self, p: Panel, cx: &mut Tx) {
+        self.annotation_draft = None;
         self.section = None;
         self.recall_draft.clear();
         self.field = Default::default();
@@ -568,6 +574,9 @@ impl Reader {
     fn action(&mut self, a: Action, cx: &mut Tx) {
         let selected = self.selected_passage().is_some();
         let before = self.reading_position();
+        if !matches!(&a, Action::Annotate(view::MarkAction::Delete(_))) {
+            self.pending_remove = None;
+        }
         self.apply_action(a, cx);
         self.transition_reading(before, cx);
         if selected && self.selected_passage().is_none() {
@@ -611,6 +620,8 @@ impl Reader {
             a
         };
         match a {
+            Annotate(command) => self.annotate(command, cx),
+            Go if self.panel == Panel::Note && self.annotation_draft.is_some() => self.save_annotation(cx),
             Tutor(cmd) => {
                 if matches!(
                     &cmd,
