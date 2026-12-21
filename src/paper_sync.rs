@@ -341,7 +341,7 @@ impl Book {
         if sync.state.key.is_empty() || !self.password.is_empty() {
             return Ok(false);
         }
-        let folder = &sync.folder;
+        let folder = sync.folder.clone();
         let phone = folder.join(format!("{}.phone.json", sync.state.key));
         let pc = folder.join(format!("{}.pc.json", sync.state.key));
         let stamp = phone.metadata().and_then(|m| m.modified()).ok();
@@ -518,7 +518,7 @@ mod tests {
     }
     #[test]
     fn phone_progress_is_offered_while_reading_then_restored_on_reopen() {
-        let mut b = crate::sample_reader().book.unwrap();
+        let mut b = crate::sample_reader().book.take().unwrap();
         b.ps = pages();
         let tmp = tempfile::tempdir().unwrap();
         let setup = || Replica {
