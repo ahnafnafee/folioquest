@@ -13,9 +13,9 @@ Follow a passage, inspect its figures, and pick up where you left off. Read loca
 
 [Quick Start](#quick-start) · [Phone library](#phone-library) · [Supported platforms](#supported-platforms) · [Features](#features) · [Screenshots](docs/user-guide.md#screenshots) · [Contributing](#contributing)
 
-<a href="docs/user-guide.md#screenshots"><img src="./.github/assets/folioquest-preview.webp" alt="The same cycling passage on Windows and Android, with pedaling rhythm selected for explanation on Windows" width="100%"></a>
+<a href="./.github/assets/folioquest-demo.mp4"><img src="./.github/assets/folioquest-preview.webp" alt="Watch FolioQuest select a phrase on Android, zoom into a figure on Windows and resume the same paper on a phone" width="100%"></a>
 
-[Watch the 20-second teaser](.github/assets/folioquest-demo.mp4) · [Silent preview](docs/user-guide.md#screenshots)
+[Watch with sound](.github/assets/folioquest-demo.mp4) · [Vertical teaser](.github/assets/folioquest-story.mp4) · [Still image](.github/assets/trailer-poster.webp)
 
 [![Windows build][ci-shield]][ci-link]
 [![Star on GitHub][stars-shield]][stars-link]

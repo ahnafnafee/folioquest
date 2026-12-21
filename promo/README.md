@@ -1,16 +1,21 @@
-# FolioQuest artwork and teaser
+# FolioQuest media kit
 
-The [product shot](../.github/assets/folioquest-preview.webp) and [20-second film](../.github/assets/folioquest-demo.mp4) use native Windows and Android emulator captures from a synthetic cycling paper. The frames show a real mouse selection, figure zoom and pan, and Android text selection. The cut holds each interaction long enough to read it.
+[![FolioQuest in light and dark themes](../.github/assets/social-preview.png)](../.github/assets/social-preview.png)
 
-From this directory, with Node.js, pnpm and FFmpeg with libwebp on PATH, run
+[Landscape teaser](../.github/assets/folioquest-demo.mp4) · [Vertical teaser](../.github/assets/folioquest-story.mp4) · [Still poster](../.github/assets/trailer-poster.webp) · [Animated preview](../.github/assets/folioquest-preview.webp)
+
+Both 16-second films use the app’s Google Sans font and native captures of a sample cycling paper. The Android selection and Windows figure viewer are real app screens. The device frames, page shapes and bookmark are drawn for the film.
+
+## Rebuild
+
+Use Node.js, pnpm and FFmpeg with libx264, AAC and libwebp_anim. From this directory run
 
 ```sh
 pnpm install --frozen-lockfile
+pnpm start
 pnpm run build:assets
 ```
 
-Use `pnpm start` to preview the compositions. Remotion can fetch its own browser or use a Chrome Headless Shell executable specified by `REMOTION_BROWSER_EXECUTABLE` for the build.
+The preview command renders four scene stills in `out/` and updates the 1280 × 640 social image and 1920 × 1080 poster. The full build adds both 30 fps films, a synthesized score and a 960 × 540 silent loop. The vertical cut has its own layout so the phone and headlines fit a 9∶16 screen.
 
-The build stages the app fonts and mark, renders the stills and 1080p film, synthesizes the score at 120 BPM and writes the MP4, looping GIF, poster, README artwork and social preview to `.github/assets/`. Each scene lasts eight beats. The GIF has an 8 MB size check.
-
-To refresh the captures in `public/frames`, keep the numbered interaction order and use 900 × 629 Windows images including the 31-pixel title bar and 1280 × 2856 Android screenshots. Check that no personal documents, paths or notifications are visible before publishing.
+When updating the screenshots, keep the capture dimensions and use a sample document without personal data. Check both cuts and the first frame of the loop before publishing.
