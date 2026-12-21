@@ -47,6 +47,9 @@ impl Settings {
 
 impl SavedPlace {
     pub(crate) fn label(&self) -> String {
+        if self.pages == 0 {
+            return format!("From phone   ·   Page {}", self.page);
+        }
         format!(
             "Page {} of {}   ·   Passage {} of {}",
             self.page, self.pages, self.passage, self.passages

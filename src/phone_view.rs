@@ -65,7 +65,7 @@ impl Reader {
                 if session.models_enabled {
                     instructions = instructions.child(text("PC models enabled for this link", 14., accent));
                 } else {
-                    instructions = instructions.child(text("PDFs only", 14., muted));
+                    instructions = instructions.child(text("Papers and notes only", 14., muted));
                 }
                 let mut details = rune::row().items_center().gap(20.);
                 if shown {
@@ -79,7 +79,7 @@ impl Reader {
                     );
                 }
                 body=body.child(details.child(instructions))
-                    .child(text(if phone.copied{"Private link copied. Paste it into PC library on your phone."}else{"Anyone with the link can download these PDFs. Close the window to pause. Reopen to resume."},14.,ink).fill(rgb(soft)).radius(12.).padding(10.))
+                    .child(text(if phone.copied{"Private link copied. Paste it into PC library on your phone."}else{"Anyone with the link can download PDFs and edit synced notes. Close to pause. Reopen to resume."},14.,ink).fill(rgb(soft)).radius(12.).padding(10.))
                     .child(row().justify_between().child(button("Copy pairing link",Control::Copy,false)).child(button("Stop sharing",Control::Stop,false)));
             } else {
                 body = body
@@ -93,7 +93,7 @@ impl Reader {
             }
         } else {
             body=body.child(text("Share this folder via OpenTunnel?",20.,ink))
-                .child(text("Anyone with the private link or QR code can browse and download PDFs from this folder. Close the window to pause. Reopen to resume. Choose Stop sharing to disconnect.",16.,muted));
+                .child(text("Opened papers sync automatically. Anyone with the link can download PDFs and edit notes and progress. Close to pause. Reopen to resume.",16.,muted));
             body = body.child(row().child(button(
                 if phone.allow_models {
                     "PC models on"
@@ -104,8 +104,8 @@ impl Reader {
                 phone.allow_models,
             )));
             body=body.child(text(if phone.allow_models{
-                "Anyone with the link can use configured models and spend provider credit. Keys stay on this PC. With no models configured, only PDFs are shared."
-            }else{"PDFs only. Turn on PC models to use them in Explain on Android."},15.,muted));
+                "Anyone with the link can use configured models and spend provider credit. Keys stay on this PC. With no models configured, only papers and notes sync."
+            }else{"Papers and notes sync. PC models are off."},15.,muted));
             if let Some(error) = &phone.error {
                 body = body.child(
                     text(error, 15., ink)

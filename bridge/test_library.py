@@ -40,15 +40,69 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(body), {"ok": True})
 
-    def fetch(self, path="/v1/papers", good=True, method="GET"):
+    def fetch(self, path="/v1/papers", good=True, method="GET", body=None):
         c = http.client.HTTPConnection(*self.s.server_address, timeout=5)
         try:
             headers = {"Authorization": "Bearer " + self.s.secret.decode()} if good else {}
-            c.request(method, path, headers=headers)
+            c.request(method, path, body=body, headers=headers)
             r = c.getresponse()
             return r.status, r.read()
         finally:
             c.close()
+
+    def test_sync_opened_only_and_merge(self):
+        path = self.root / "Study α.pdf"
+        path.write_bytes(b"%PDF-1 test")
+        (self.root / "Not opened.pdf").write_bytes(b"%PDF-2")
+        ident = hashlib.sha256(path.name.encode()).hexdigest()
+        url = "/v1/sync/" + ident
+        key = lib.paper_key(path, lib.file_version(path.stat()))
+        sync = self.state / "sync"
+        first = json.loads(self.fetch("/v1/sync")[1])
+        self.assertEqual(first["papers"], [])
+        progress = dict(at=10, page=0, pos=3, text="Study α")
+        mark = dict(**progress, kind="sticky", quote="α", body="Example", deleted=False, start=6)
+        pc = dict(key=key, name=path.name, progress=progress, marks={"pc": mark})
+        (sync / f"{key}.pc.json").write_text(json.dumps(pc), encoding="utf-8")
+        index = json.loads(self.fetch("/v1/sync")[1])
+        self.assertEqual(index["library"], first["library"])
+        self.assertEqual(index["papers"], [dict(id=ident, key=key, title=path.stem, updated=10)])
+        def post(data):
+            return self.fetch(url, method="POST", body=json.dumps(data))
+        mobile = dict(key=key, name="../other", progress=dict(progress, at=8), marks={"phone": mark})
+        status, value = post(mobile)
+        self.assertEqual(status, 200)
+        state = json.loads(value)
+        self.assertEqual(state["progress"], progress)
+        self.assertEqual(state["name"], path.name)
+        self.assertEqual(state["marks"], {"phone": mark, "pc": mark})
+        recent = sync / "phone-recent.json"
+        self.assertFalse(recent.exists())
+        update = dict(mobile, progress=dict(progress, at=20, page=2),
+                      marks={"pc": dict(mark, at=25, deleted=True)})
+        self.assertEqual(post(update)[0], 200)
+        state = json.loads(post(mobile)[1])
+        self.assertEqual(state["progress"]["at"], 20)
+        self.assertTrue(state["marks"]["pc"]["deleted"])
+        self.assertEqual(state["marks"]["phone"], mark)
+        self.assertEqual(json.loads(recent.read_bytes()), [dict(name=path.name, key=key, at=20, page=2)])
+        self.assertEqual(json.loads(self.fetch("/v1/sync")[1])["papers"][0]["updated"], 25)
+        path.write_bytes(b"%PDF-1 changed")
+        self.assertEqual(post(update)[0], 409)
+        self.assertFalse(json.loads(self.fetch("/v1/sync")[1])["papers"])
+
+    def test_sync_access_and_validation(self):
+        url = "/v1/sync/" + "0"*64
+        self.assertEqual(self.fetch("/v1/sync", False)[0], 401)
+        self.assertEqual(self.fetch(url, False, "POST", "{}")[0], 401)
+        self.s.paused = threading.Event()
+        self.s.paused.set()
+        self.assertEqual(self.fetch("/v1/sync")[0], 423)
+        self.assertEqual(self.fetch(url, True, "POST", "{}")[0], 423)
+        self.s.paused.clear()
+        for invalid in ("[]", "broken", '{"key":"../"}'):
+            self.assertEqual(self.fetch(url, True, "POST", invalid)[0], 400)
+        self.assertFalse((self.state / "sync").exists())
 
     def test_access(self):
         self.assertEqual(self.fetch(good=False)[0], 401)

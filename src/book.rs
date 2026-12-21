@@ -2,6 +2,7 @@ use crate::{model::*, pdf, system};
 use anyhow::{Result, ensure};
 use std::{fs, path::PathBuf, sync::Arc};
 pub struct Book {
+    pub(crate) sync: crate::paper_sync::Replica,
     pub diagrams: Vec<crate::diagrams::Diagram>,
     pub guides: Vec<Guide>,
     pub path: PathBuf,
@@ -63,6 +64,7 @@ impl Book {
             .to_string_lossy()
             .to_string();
         Ok(Self {
+            sync: crate::paper_sync::Replica::new(&data),
             diagrams: crate::diagrams::index(&raw, &ps, &journal),
             guides: system::load(&save_path.with_extension("guide.json")),
             path,

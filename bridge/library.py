@@ -1,7 +1,9 @@
-"""Read-only PDF server and Windows pairing window. No external Python packages."""
+"""Read-only PDFs, paired reading state and Windows pairing window."""
+import base64
 import ctypes
 from collections import deque
 from ctypes import wintypes
+from functools import lru_cache
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,6 +19,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -270,6 +273,126 @@ class Inference:
             self.pending = None
 
 
+SYNC_LOCK = threading.Lock()
+SYNC_KEY = r"[A-Za-z0-9_-]{43}"
+
+
+def file_version(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+@lru_cache(maxsize=1024)
+def paper_key(path, version):
+    # Only a paper with an existing replica or an explicit sync request is read.
+    with path.open("rb") as stream:
+        # Windows reports different timestamp precision via fstat and stat.
+        if file_version(os.fstat(stream.fileno()))[:3] != version[:3] or b"%PDF-" not in stream.read(1024):
+            raise ValueError
+        stream.seek(0)
+        digest = hashlib.file_digest(stream, "sha256").digest()
+        if file_version(path.stat()) != version:
+            raise ValueError
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def validate_sync(data):
+    def bounded(obj, key, limit):
+        return type(obj.get(key)) is int and 0 <= obj[key] <= limit
+
+    def position(p):
+        return (isinstance(p, dict) and bounded(p, "at", 253402300799999)
+                and bounded(p, "page", 1000000) and bounded(p, "pos", 1000000)
+                and isinstance(p.get("text"), str))
+
+    if (not isinstance(data, dict) or not isinstance(data.get("key"), str)
+            or not re.fullmatch(SYNC_KEY, data["key"])
+            or not isinstance(data.get("name", ""), str)
+            or not position(data.get("progress"))
+            or not isinstance(data.get("marks"), dict) or len(data["marks"]) > 10000):
+        raise ValueError
+    for ident, mark in data["marks"].items():
+        if (not 0 < len(ident) <= 256 or not position(mark)
+                or not isinstance(mark.get("deleted"), bool)
+                or mark.get("kind") not in ("highlight", "bookmark", "comment", "sticky", "idea", "note")
+                or not bounded(mark, "start", 10000000)
+                or not isinstance(mark.get("quote"), str) or not isinstance(mark.get("body"), str)):
+            raise ValueError
+    return data
+
+
+def read_replica(path):
+    with path.open("rb") as stream:
+        raw = stream.read(REQUEST_LIMIT + 1)
+    if len(raw) > REQUEST_LIMIT:
+        raise ValueError
+    return validate_sync(json.loads(raw.decode("utf-8")))
+
+
+def sync_index(root, entries):
+    folder = STATE / "sync"
+    folder.mkdir(parents=True, exist_ok=True)
+    # Re-pairing can rotate the token without mixing up independent libraries.
+    salt = folder / "installation"
+    with SYNC_LOCK:
+        if not salt.exists():
+            salt.write_bytes(secrets.token_bytes(32))
+        library = hashlib.sha256(salt.read_bytes() + str(root).encode()).hexdigest()
+    opened = {}
+    for replica in folder.glob("*.json"):
+        match = re.fullmatch(f"({SYNC_KEY})[.](?:pc|phone)[.]json", replica.name)
+        if not match:
+            continue
+        try:
+            state = read_replica(replica)
+            ident = hashlib.sha256(state["name"].encode()).hexdigest()
+            if ident not in entries or state["key"] != match[1]:
+                continue
+            path, info = entries[ident]
+            if paper_key(path, file_version(info)) != state["key"]:
+                continue
+            latest = max((m["at"] for m in state["marks"].values()), default=0)
+            updated = max(latest, state["progress"]["at"])
+            if ident not in opened or updated > opened[ident]["updated"]:
+                opened[ident] = dict(id=ident, key=state["key"], title=path.stem, updated=updated)
+        except (OSError, ValueError, RecursionError, KeyError):
+            continue
+    return {"library": library, "papers": sorted(opened.values(), key=lambda p: -p["updated"])}
+
+
+def merge_sync(target, other):
+    if target["key"] != other["key"]:
+        raise ValueError
+    if other["progress"]["at"] > target["progress"]["at"]:
+        target["progress"] = other["progress"]
+    for ident, mark in other["marks"].items():
+        if ident not in target["marks"] or mark["at"] > target["marks"][ident]["at"]:
+            target["marks"][ident] = mark
+    return target
+
+
+def atomic_save(path, payload):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+    try:
+        tmp.write_bytes(payload)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def update_recent(folder, mobile):
+    path = folder / "phone-recent.json"
+    progress = mobile["progress"]
+    entry = dict(name=mobile["name"], key=mobile["key"], at=progress["at"], page=progress["page"])
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+        rows = [r for r in rows if r["key"] != entry["key"]]
+        rows = sorted(rows + [entry], key=lambda r: -r["at"])[:10]
+    except (FileNotFoundError, KeyError, TypeError, ValueError, RecursionError):
+        rows = [entry]
+    atomic_save(path, json.dumps(rows).encode())
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -317,15 +440,64 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(status, {"error": message})
         self.reply(status)
 
+    def sync_paper(self, ident, length):
+        try:
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError
+            data = validate_sync(json.loads(raw.decode("utf-8")))
+        except (ValueError, RecursionError):
+            return self.reply(400)
+        root = self.server.library
+        try:
+            if root.resolve(strict=True) != root:
+                return self.reply(503)
+            entry = papers(root).get(ident)
+            if not entry:
+                return self.reply(404)
+            path, info = entry
+            key = paper_key(path, file_version(info))
+            if key != data["key"]:
+                return self.reply(409)
+            folder = STATE / "sync"
+            folder.mkdir(parents=True, exist_ok=True)
+            phone = folder / f"{key}.phone.json"
+            pc = folder / f"{key}.pc.json"
+            with SYNC_LOCK:
+                prior = read_replica(phone) if phone.exists() else None
+                desktop = read_replica(pc) if pc.exists() else None
+                newest = max([0] + [x["progress"]["at"] for x in (prior, desktop) if x])
+                mobile = merge_sync(prior, data) if prior else data
+                mobile["name"] = path.name
+                merged = merge_sync(desktop, mobile) if desktop else mobile
+                merged["name"] = path.name
+                payload = json.dumps(mobile, ensure_ascii=False, separators=(",", ":")).encode()
+                reply = json.dumps(merged, ensure_ascii=False, separators=(",", ":")).encode()
+                if max(len(payload), len(reply)) > REQUEST_LIMIT:
+                    return self.reply(413)
+                if self.paused():
+                    return self.reply(423)
+                if not phone.exists() or phone.read_bytes() != payload:
+                    atomic_save(phone, payload)
+                if mobile["progress"]["at"] > newest:
+                    update_recent(folder, mobile)
+        except (OSError, ValueError, RecursionError):
+            return self.reply(503)
+        if self.paused():
+            return self.reply(423)
+        self.reply(200, len(reply), "application/json")
+        self.wfile.write(reply)
+
     def do_POST(self):
-        if self.path != "/v1/explain":
+        sync = re.fullmatch(r"/v1/sync/([0-9a-f]{64})", self.path)
+        if not sync and self.path != "/v1/explain":
             return self.reject_post(501)
         if not self.authorized():
             return self.reject_post(401)
         if self.paused():
             return self.reject_post(423)
         inference = getattr(self.server, "inference", None)
-        if not inference:
+        if not sync and not inference:
             return self.reject_post(403, "PC explanations are off.")
         lengths = self.headers.get_all("Content-Length", [])
         if ("Transfer-Encoding" in self.headers or len(lengths) != 1
@@ -334,6 +506,8 @@ class Handler(BaseHTTPRequestHandler):
         length = int(lengths[0])
         if length > REQUEST_LIMIT:
             return self.send_json(413, {"error": "Choose a smaller context."})
+        if sync:
+            return self.sync_paper(sync[1], length)
         if not inference.busy.acquire(blocking=False):
             return self.reject_post(429, "Another explanation is pending.")
         try:
@@ -364,13 +538,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(403, {"error": "PC explanations are off."})
             return self.send_json(200, inference.catalog)
         match = re.fullmatch(r"/v1/papers/([0-9a-f]{64})", self.path)
-        if not match and self.path != "/v1/papers":
+        if not match and self.path not in ("/v1/papers", "/v1/sync"):
             return self.reply(404)
         root = self.server.library
         try:
             if root.resolve(strict=True) != root:
                 return self.reply(503)
             entries = papers(root)
+            if self.path == "/v1/sync":
+                index = sync_index(root, entries)
+                if self.paused():
+                    return self.reply(423)
+                return self.send_json(200, index)
         except OSError:
             return self.reply(503)
         if not match:

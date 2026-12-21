@@ -6,9 +6,9 @@ FolioQuest presents a research paper one passage at a time. The Windows reader u
 
 To pair a phone, open **Library → Pair phone** on Windows. Check the folder and choose **Start sharing**. On Android, use **PC library → Scan QR** or paste the link from **Copy pairing link**. Anyone with the link can browse and download PDFs while sharing is active. Closing the Windows reader pauses access to PDFs and models. The tunnel stays in the system tray. Click its icon or launch FolioQuest again to resume with the same link. Choose **Sharing → Stop sharing** to disconnect. Android checks the saved connection when you return and retries while the PC status is visible. Restarting the PC or ending the process ends the session and requires a new link. See the Phone Library README for the Python and Node.js setup.
 
-Each new OpenTunnel pairing enables **PC models** by default. Anyone with the link can use the configured models and spend provider credit. Keys stay on the PC. Choose **PC models on** to switch to PDFs only before sharing. With no models configured, sharing still works for PDFs. Android loads the PC selection when pairing. To change it, open **Settings → Models**. Changing the shared catalog on Windows requires a new sharing session.
+Each new OpenTunnel pairing enables **PC models** by default. Anyone with the link can use the configured models and spend provider credit. Keys stay on the PC. Choose **PC models on** to disable model access before sharing. Paper sync still runs. With no models configured, sharing still works for PDFs. Android loads the PC selection when pairing. To change it, open **Settings → Models**. Changing the shared catalog on Windows requires a new sharing session.
 
-**Android 15 and newer**  Install the APK and choose **Open a PDF** to read a document from your phone. To browse the PC library, launch **Start Library.cmd** in the **Phone Library** folder on the PC, then pair using **PC library** on the phone. Reading positions are independent on each device. Open **More** for optional **Recall** or **Explain**. To use **Ask**, configure an OpenAI-compatible provider and model on the phone. The API key lasts for the session. See Android/README.md in the source tree or Phone Library/Android.md in the portable archive for setup.
+**Android 15 and newer**  Install the APK and choose **Open a PDF** to read a document from your phone. To browse the PC library, launch **Start Library.cmd** in the **Phone Library** folder on the PC, then pair using **PC library** on the phone. Opened library papers sync their position, notes and annotations while paired. Open **More** for optional **Recall** or **Explain**. To use **Ask**, configure an OpenAI-compatible provider and model on the phone. The API key lasts for the session. See Android/README.md in the source tree or Phone Library/Android.md in the portable archive for setup.
 
 Choose **Contents** or press **T** in the Windows reader to see the current section and jump to another. **Pages** shows page previews. On Android, tap the page counter or choose **More → Contents**. The **Passages** tab lists the current page’s text. Both readers keep your original position through multiple jumps. Use **Return** to go back. Headings are inferred from PDF text, so scans and unusual layouts may only have page links.
 
@@ -29,11 +29,19 @@ Focus is the default for new installations. New papers start at the first passag
 - Press **D** to step through a dense passage with the arrow keys. This splits the original wording using punctuation, connecting words and length. It can split a phrase in the middle. Use **Ctrl+F** to find other uses of a term, then **Return to place** after jumping.
 - **Space** reads just the current passage in Focus. Other reading modes speak to the end of the page.
 
+## Paper sync
+
+While both apps are paired and the Android reader is in the foreground, FolioQuest checks for changes about every 15 seconds. Only opened library PDFs are copied to the phone. Open a paper from **PC library** to include an existing offline copy. The offline cache holds up to eight papers or 512 MiB. Free a slot if automatic downloads stop. Phone-only files are never uploaded.
+
+Progress, notes, highlights, bookmarks, comments and **Got it** marks sync separately from the PDF. Reopen a paper to resume at the newest position. Windows also offers **Continue from phone** while you read. Different PDF text layouts can shift the exact passage. Offline edits retry after reconnection. Independent notes merge, and the most recent timestamp wins for the same item. Keep both clocks accurate.
+
+Anyone with the pairing link can read and change shared notes and progress. Protect the link. Closing the Windows reader pauses its embedded bridge. Stopping sharing disconnects it but leaves downloaded papers and local notes intact.
+
 ## Resume a paper
 
 Windows saves your position as you read. Use **Ctrl+S** or **More → Paper → Save place** for confirmation. Open **Recent** to see the last ten paths and their saved positions. Select × beside a title to remove just that paper. Undo restores the entry. Hover over a shortened title to read it in full. Clearing the list keeps each paper's journal. Reopen the same PDF to use it again.
 
-Android keeps up to eight private offline copies within 512 MiB. Use **Recent papers** to switch papers. Removing an entry also removes its offline copy and saved position. The original stays where you opened it. Reading positions are separate on each device.
+Android keeps up to eight private offline copies within 512 MiB. Use **Recent papers** to switch papers. Removing an entry also removes its offline copy and saved position. The original stays where you opened it. Opened library papers sync their position, notes and annotations while paired.
 
 ## Pick up the thread
 
@@ -52,7 +60,7 @@ Drag across a phrase in the Windows reader. On Android, long-press the text, adj
 
 On Windows, use **More → Paper → Annotations & notes**. On Android, use **More → Annotations**. Choose an entry to return to the passage, edit your writing or remove the annotation. With text selected on Windows, **B** bookmarks the quote and **N** writes a sticky note.
 
-Annotations stay on this device and leave the original PDF unchanged. Windows includes them in exported HTML. Pairing a phone shares the PDF, so your annotations stay private to each device.
+Annotations leave the original PDF unchanged. Windows includes them in exported HTML. Pairing also shares annotations for opened library papers.
 
 ## Explain selection
 

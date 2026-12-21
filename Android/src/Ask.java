@@ -26,6 +26,8 @@ final class Ask {
     private final Figures figure;
     private LinearLayout body;
     private String base, model, error="";
+    private boolean nano;
+    private String setupStatus="";
     private String pairing,pcProvider,pcName,pcModel;
     private Library pc;
     private Library.Catalog catalog;
@@ -59,6 +61,7 @@ final class Ask {
             (match.description.isEmpty()?"":"\nPage "+(match.descriptionPage+1)+" "+match.description);
         base=r.prefs.getString("askBase",Model.DEFAULT_BASE);
         model=r.prefs.getString("askModel","");
+        nano=r.prefs.getBoolean("askNano",false);
         pairing=r.prefs.getString("askPair","");
         pcProvider=r.prefs.getString("askPcProvider","");
         pcName=r.prefs.getString("askPcName","");
@@ -117,6 +120,7 @@ final class Ask {
 
     private void cancel(){
         generation++;
+        setupStatus="";
         if(pending!=null)pending.cancel(true);
         pending=null;
     }
@@ -230,7 +234,7 @@ final class Ask {
             if(lesson.parts.length>0||pending!=null)line(scopes[lesson.scope],15,r.palette.muted,false);
         }
         if(pending!=null){
-            heading(screen==MODEL?"Loading PC models":"Waiting for the model");
+            heading(!setupStatus.isEmpty()?setupStatus:screen==MODEL?"Loading PC models":"Waiting for the model");
             r.action(body,"Cancel",R.drawable.ic_back,false,this::back);
             return;
         }
@@ -267,8 +271,9 @@ final class Ask {
                 });
                 break;
             case MODEL:
-                if(!usingPc()&&!r.prefs.contains("pair")){modelFields();break;}
+
                 heading("Models");
+                row("Gemini Nano",nano?"Selected · On this phone":"Summarize or explain offline on supported devices.",nano?R.drawable.ic_check:arrow,()->prepareNano(false));
                 if(usingPc())line(pcName+" · "+pcModel,16,r.palette.ink,true);
                 if(r.prefs.contains("pair")){
                     showPcStatus();
@@ -301,7 +306,33 @@ final class Ask {
         if(screen==MAIN&&!history.isEmpty())r.action(body,"Back to reading",R.drawable.ic_passage,false,dialog::dismiss);
     }
 
-    private boolean usingPc(){return !pairing.isEmpty();}
+    private boolean usingPc(){return !nano&&!pairing.isEmpty();}
+    private void prepareNano(boolean download){
+        int token=++generation;
+        setupStatus=download?"Downloading Gemini Nano…":"Checking this phone…";
+        pending=new FutureTask<>(()->{
+            String result=Nano.prepare(download);
+            r.runOnUiThread(()->{
+                if(token!=generation||!dialog.isShowing()||r.isDestroyed())return;
+                pending=null;
+                setupStatus="";
+                if(result.equals("download")){
+                    render(MODEL);
+                    new android.app.AlertDialog.Builder(r).setTitle("Download Gemini Nano?")
+                        .setMessage("Android needs model files for offline explanations. Use Wi-Fi for this download.")
+                        .setPositiveButton("Download",(d,i)->prepareNano(true)).setNegativeButton("Cancel",null).show();
+                }else if(result.equals("ready")){
+                    keepAnswer();
+                    r.prefs.edit().putBoolean("askNano",true).apply();
+                    dialog.dismiss();
+                    r.notice("Gemini Nano selected");
+                }else {error=result;render(MODEL);}
+            });
+            return null;
+        });
+        render(MODEL);
+        new Thread(pending,"FolioQuest-Nano").start();
+    }
     private void showPcStatus(){
         TextView state=r.text("",15,r.palette.muted,false);
         r.pcStatus.watch(state,s->state.setText("PC · "+s.label));
@@ -364,7 +395,7 @@ final class Ask {
         if(!current(pc.pairingId())){error="PC pairing changed. Load models again.";render(MODEL);return;}
         if(!pairing.equals(pc.pairingId())||!p.id.equals(pcProvider)||!id.equals(pcModel))keepAnswer();
         pairing=pc.pairingId();pcProvider=p.id;pcName=p.name;pcModel=id;
-        r.prefs.edit().putString("askPair",pairing).putString("askPcProvider",pcProvider)
+        r.prefs.edit().putBoolean("askNano",false).putString("askPair",pairing).putString("askPcProvider",pcProvider)
             .putString("askPcName",pcName).putString("askPcModel",id).apply();
         dialog.dismiss();
     }
@@ -396,7 +427,7 @@ final class Ask {
             if(usingPc()||!base.equals(host)||!name.equals(model))keepAnswer();
             pairing="";
             base=host;model=name;r.askKey=k;r.askHost=host;
-            r.prefs.edit().putString("askBase",base).putString("askModel",model).remove("askPair")
+            r.prefs.edit().putBoolean("askNano",false).putString("askBase",base).putString("askModel",model).remove("askPair")
                 .remove("askPcProvider").remove("askPcName").remove("askPcModel").apply();
             dialog.dismiss();
         });
@@ -407,8 +438,9 @@ final class Ask {
         if(parts.length==0){
             heading(TASKS[lesson.task]);
             if(lesson.task==4)line("Can cycling telemetry predict self-reported absorption?",17,r.palette.accent,true);
-            boolean ready=usingPc()?current(pairing):!model.isEmpty();
-            if(usingPc()&&ready){
+            boolean ready=nano||(usingPc()?current(pairing):!model.isEmpty());
+            if(nano)line("Gemini Nano · On this phone",15,r.palette.muted,false);
+            else if(usingPc()&&ready){
                 showPcStatus();
                 line("Via PC · "+pcName+" · "+pcModel+". Text may be processed remotely.",15,r.palette.muted,false);
             }
@@ -456,7 +488,7 @@ final class Ask {
         try{
             server=usingPc()?r.paired():null;
             if(server!=null&&!server.pairingId().equals(pairing))throw new IOException("Choose a model for this PC.");
-            client=server==null?new Model(base,model,base.equals(r.askHost)?r.askKey:""):null;
+            client=!nano&&server==null?new Model(base,model,base.equals(r.askHost)?r.askKey:""):null;
         }
         catch(IOException e){error=e.getMessage();render(MAIN);return;}
         int token=++generation;
@@ -467,7 +499,9 @@ final class Ask {
         pending=new FutureTask<>(()->{
             String result;
             try{
-                if(server!=null){
+                if(nano){
+                    result=Nano.explain(Model.instructions(task),Model.prompt(file,page,pos,target,scope,question,original));
+                }else if(server!=null){
                     String prompt=Model.prompt(file,page,pos,target,scope,question,original);
                     if(!current(server.pairingId()))throw new IOException("PC pairing changed. Choose a model again.");
                     // Desktop provider IDs are numbered slots and can change between sessions.

@@ -11,6 +11,7 @@ mod math_view;
 mod model;
 mod pdf;
 mod phone;
+mod paper_sync;
 mod providers;
 mod selection;
 mod system;
@@ -98,6 +99,7 @@ enum Work {
 }
 struct Reader {
     phone: phone::Phone,
+    sync_tick: Option<std::time::Instant>,
     pending_remove: Option<usize>,
     annotation_draft: Option<(Option<usize>, Annotation)>,
     pub passage_selection: selection::PassageSelection,
@@ -188,6 +190,7 @@ impl Reader {
         s.width = s.width.clamp(460, 1050);
         Self {
             phone: Default::default(),
+            sync_tick: None,
             pending_remove: None,
             annotation_draft: None,
             passage_selection: Default::default(),
@@ -232,6 +235,13 @@ impl Reader {
         }
     }
     fn persist(&mut self) -> bool {
+        if let Some(b) = self.book.as_mut() {
+            let allow_incoming = self.panel == Panel::Read && self.passage_selection.range.is_empty();
+            if let Err(e) = b.sync_state(false, allow_incoming) {
+                b.sync.error = Some(e.to_string());
+                self.status = "Paper sync unavailable. Your reading place is saved locally.".into();
+            }
+        }
         let doc = self
             .book
             .as_mut()
@@ -284,6 +294,7 @@ impl Reader {
             }
         }
         changed |= self.phone.poll(cx);
+        changed |= self.poll_sync();
         #[cfg(windows)]
         {
             let active = self.phone.session.as_ref().is_some_and(|s| !s.stopping);
@@ -322,6 +333,7 @@ impl Reader {
                     b.journal.at = abstract_start(&b.ps).unwrap_or(0);
                     b.journal.start = b.journal.at;
                 }
+                b.start_sync();
                 r.s.opened(&b.path);
                 r.removed = None;
                 let missing = b.ps.iter().filter(|p| p.blank).count();
@@ -1336,6 +1348,7 @@ fn sample_reader() -> Reader {
     std::fs::write(&path, b"").unwrap();
     reader.papers = library::papers(temp.path()).unwrap();
     reader.book = Some(Book {
+        sync: Default::default(),
         title,
         path,
         diagrams: vec![],

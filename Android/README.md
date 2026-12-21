@@ -8,7 +8,7 @@ Tap the page and passage counter or choose **More → Contents**. **Pages** show
 
 Swipe left across a passage to advance and right to go back. Scroll vertically to read long passages. Start away from the screen edges. Swipes pause during text selection.
 
-Long-press a word in a passage or phrase and adjust the selection handles. Tap **Annotate** to highlight or bookmark the quote, add a comment, or pin a sticky note. Sticky notes show a preview below the passage. Tap that preview or **More → Annotations** to review, edit, or remove saved items. Choose **Go to passage** to jump back to the quote. Annotations stay on this device, separate from the original PDF, and reappear when you reopen the same file.
+Long-press a word in a passage or phrase and adjust the selection handles. Tap **Annotate** to highlight or bookmark the quote, add a comment, or pin a sticky note. Sticky notes show a preview below the passage. Tap that preview or **More → Annotations** to review, edit, or remove saved items. Choose **Go to passage** to jump back to the quote. Annotations are saved separately from the original PDF and sync for opened papers in the paired library.
 
 For an explanation, tap **Explain selection** in the selection toolbar. The highlighted text is the default context. Add an optional question and tap **Ask** when ready.
 
@@ -28,7 +28,7 @@ Back and Next move through the paper. **More → Break it down** shows one phras
 
 **Resume** opens your last paper. **Recent papers** shows where you stopped in each offline PDF. Tap a title to continue. The phone keeps up to eight PDFs in private app storage, up to 512 MiB total and 256 MiB per file. Your previous offline PDF carries over when you update. Older copies drop off first when space runs out. Reopening the same PDF restores your position even if you renamed it.
 
-Tap the **×** beside a title to remove its offline copy, or choose **Clear recent papers** to remove every listed copy. Both actions ask for confirmation. Your original PDFs and saved positions stay intact. Reopen the same PDF to resume. This version has no password prompt, OCR or PC progress synchronization.
+Tap the **×** beside a title to remove its offline copy, or choose **Clear recent papers** to remove every listed copy. Both actions ask for confirmation. Your original PDFs and saved positions stay intact. Reopen the same PDF to resume. This version has no password prompt or OCR.
 
 ## Optional explanations
 
@@ -92,3 +92,15 @@ The reader shows the original page when it detects a persistent center gutter be
 ## Equations
 
 LaTeX in passages and explanations renders offline. Supported delimiters are `$...$`, `$$...$$`, `\(...\)` and `\[...\]`. Tap a formula in selectable text to enlarge it, then swipe across a wide formula. Selecting and copying text preserves its LaTeX. Unsupported expressions remain as text. A PDF text layer may contain only printed symbols, so open the original page to check the typeset equation.
+
+## Paper sync
+
+While both apps are paired and the Android reader is in the foreground, FolioQuest checks for changes about every 15 seconds. Only opened library PDFs are copied to the phone. Open a paper from **PC library** to include an existing offline copy. The offline cache holds up to eight papers or 512 MiB. Free a slot if automatic downloads stop. Phone-only files are never uploaded.
+
+Progress, notes, highlights, bookmarks, comments and **Got it** marks sync separately from the PDF. Reopen a paper to resume at the newest position. Windows also offers **Continue from phone** while you read. Different PDF text layouts can shift the exact passage. Offline edits retry after reconnection. Independent notes merge, and the most recent timestamp wins for the same item. Keep both clocks accurate.
+
+Anyone with the pairing link can read and change shared notes and progress. Protect the link. Closing the Windows reader pauses its embedded bridge. Stopping sharing disconnects it but leaves downloaded papers and local notes intact.
+
+### On-device explanations
+
+On a supported phone, choose **Settings → Models → Gemini Nano**. Confirm the model download if Android needs it. Use **Ask → Plain language** for a short summary or include the previous three passages to connect ideas. AICore runs the request on the phone. This choice persists across PC pairing and never retries a failed request through a remote provider. For long papers, narrow the context if the model runs out of space. Paired paper sync is independent of the model choice.

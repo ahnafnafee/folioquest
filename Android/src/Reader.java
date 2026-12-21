@@ -27,6 +27,7 @@ public final class Reader extends Activity {
     Bitmap bookIcon;
     static final int FILL=-1, WRAP=-2;
     final ExecutorService io=Executors.newSingleThreadExecutor();
+    final PaperSync sync=new PaperSync(this);
     final PcStatus pcStatus=new PcStatus(this);
     SharedPreferences prefs;
     Typeface font,readingFont,mono;
@@ -261,10 +262,10 @@ public final class Reader extends Activity {
         else if(u!=null&&"content".equals(u.getScheme()))open(u,null,null);
         else home();
     }
-    @Override protected void onResume(){super.onResume();pcStatus.resume();}
-    @Override protected void onPause(){pcStatus.pause();super.onPause();}
+    @Override protected void onResume(){super.onResume();pcStatus.resume();sync.resume();}
+    @Override protected void onPause(){pcStatus.pause();sync.pause();super.onPause();}
     @Override protected void onDestroy(){
-        pcStatus.close();
+        pcStatus.close();sync.close();
         if(contentsDialog!=null)contentsDialog.dismiss();
         generation++;io.shutdownNow();super.onDestroy();
     }
@@ -467,7 +468,7 @@ public final class Reader extends Activity {
             Dialog confirm=new Dialog(this);
             LinearLayout panel=stack(18);panel.setBackground(shape(palette.paper,28));
             panel.addView(text("Connect to this library?",22,palette.ink,true));
-            panel.addView(text(route+"Check that this address matches the one on your PC.\n\n"+address,17,palette.ink,false));
+            panel.addView(text(route+"Papers you open in the shared library sync progress and notes. Check that this address matches the one on your PC.\n\n"+address,17,palette.ink,false));
             action(panel,"Connect",R.drawable.ic_link,true,()->{confirm.dismiss();connect(link);});
             action(panel,"Cancel",R.drawable.ic_back,false,confirm::dismiss);
             showMenu(confirm,panel);
@@ -493,7 +494,7 @@ public final class Reader extends Activity {
                     }
                 }catch(IOException ignored){}
             }
-            return ()->{library=l;papers=rows;save.apply();list();};
+            return ()->{library=l;papers=rows;save.apply();sync.request();list();};
         });
     }
     void list(){new LibraryView(this,papers);}
@@ -572,7 +573,7 @@ public final class Reader extends Activity {
             for(String target:new ArrayList<>(h.keys)){
                 if(id!=null&&!target.equals(id))continue;
                 if(!h.removeCopy(target)){notice("Could not remove an offline copy.");continue;}
-                editor.remove(target+"title");
+                editor.remove(target+"title").putBoolean(target+"removed",true);
             }
             saveHistory(h,editor);d.dismiss();home();
             if(!h.keys.isEmpty())recentMenu();
@@ -596,8 +597,12 @@ public final class Reader extends Activity {
                         try(InputStream in=getContentResolver().openInputStream(uri)){Library.copy(in,out,256*1024*1024);}
                     }else server.pdf(id,out);
                 }
-                try(PdfRenderer pdf=renderer(tmp)){if(pdf.getPageCount()==0)throw new IOException("Empty PDF.");}
                 String digest=android.util.Base64.encodeToString(hash.digest(),11);
+                SyncState initial;
+                try(PdfRenderer pdf=renderer(tmp)){
+                    if(pdf.getPageCount()==0)throw new IOException("Empty PDF.");
+                    initial=uri==null?sync.initial(server,digest,id,pdf):null;
+                }
                 File dest=new File(getFilesDir(),digest+".pdf");
                 String label=filename.replaceFirst("(?i)\\.pdf$","");
                 staged=true;
@@ -607,6 +612,7 @@ public final class Reader extends Activity {
                         if(!tmp.renameTo(dest)){
                             discard();returnFromWork();notice("Could not save this PDF.");return;
                         }
+                        if(uri==null)sync.opened(server,digest,id,initial);
                         remember(digest,label.isEmpty()?"PDF":label);
                     }
                 };
@@ -830,6 +836,7 @@ public final class Reader extends Activity {
         Button toggle=button(label,marked?R.drawable.ic_check:0,false,()->{
             log.toggle(page,pos,text);
             prefs.edit().putString(key+"learned",log.encode()).apply();
+            sync.edited(key);
             ideaControls(container);
         });
         if(!marked)toggle.setText(label);
@@ -845,10 +852,19 @@ public final class Reader extends Activity {
         if(readingPanel==null||source||passages.isEmpty()||damagedPassage())read();
         else paintPassage();
     }
+    void remoteMarks(String id){
+        if(!id.equals(key))return;
+        learnedPaper=null;
+        annotations.invalidate();
+        if("read".equals(screen)&&readingPanel!=null&&!source&&selectionMode==null){
+            int scroll=root.getChildAt(1).getScrollY();
+            changePassage();
+            root.getChildAt(1).scrollTo(0,scroll);
+        }
+    }
     private void paintPassage(){
         // A scan has no passage index. Keep the user's reading mode for the next text page.
-        prefs.edit().putInt(key+"page",page).putInt(key+"count",count).putInt(key+"pos",passages.isEmpty()?-2:pos)
-            .putBoolean(key+"source",source).putInt(key+"part",part).apply();
+        sync.position();
         String progress="Page "+(page+1)+" of "+count;
         boolean damaged=damagedPassage();
         // A damaged passage uses a page image in place of broken symbols.

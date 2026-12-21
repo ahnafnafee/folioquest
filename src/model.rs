@@ -162,6 +162,8 @@ pub struct Settings {
     pub interval: usize,
     pub prev: bool,
     pub width: i32,
+    #[serde(default)]
+    pub phone_seen: u64,
     pub recent: Vec<PathBuf>,
     pub recent_places: BTreeMap<PathBuf, SavedPlace>,
 }
@@ -183,6 +185,7 @@ impl Default for Settings {
             interval: 0,
             prev: true,
             width: 770,
+            phone_seen: 0,
             recent: vec![],
             recent_places: BTreeMap::new(),
         }
@@ -556,7 +559,7 @@ pub fn remap(j: &mut Journal, old: &[Passage], new: &[Passage]) {
         }
     }
 }
-fn keys(s: &str) -> Vec<String> {
+pub(crate) fn keys(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     for w in s.split(|c: char| !c.is_alphanumeric() && c != '-') {
         let t = w.to_lowercase();

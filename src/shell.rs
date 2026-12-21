@@ -274,6 +274,12 @@ impl Reader {
         {
             center = center.min_h_frac(1.).justify_center();
         }
+        if self.panel == Panel::Read
+            && let Some(book) = self.book.as_ref()
+            && let Some(i) = book.sync.jump.filter(|&i| i < book.ps.len())
+        {
+            center = center.child(self.btn(cx, format!("Continue from phone · Page {}", book.ps[i].page + 1), Jump(i), false));
+        }
         if !self.status.is_empty() {
             center = center.child(
                 text(&self.status, 15., ink)

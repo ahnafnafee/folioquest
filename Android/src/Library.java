@@ -84,7 +84,7 @@ final class Library {
     }
     private void request(String path, OutputStream out, int limit, byte[] body) throws IOException {
         boolean ai=path.equals("/v1/providers")||path.equals("/v1/explain");
-        HttpURLConnection c=open(path,7000,body==null?25000:170000);
+        HttpURLConnection c=open(path,7000,body!=null&&ai?170000:25000);
         try {
             if(body!=null){
                 c.setRequestMethod("POST");
@@ -113,6 +113,17 @@ final class Library {
             if((limit-=n)<0) throw new IOException("File too large for this reader.");
             out.write(data,0,n);
         }
+    }
+    JSONObject syncIndex() throws IOException,JSONException {
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        request("/v1/sync",bytes,8000000,null);
+        return new JSONObject(bytes.toString(StandardCharsets.UTF_8.name()));
+    }
+    JSONObject sync(String id,JSONObject state)throws IOException,JSONException{
+        if(!id.matches("[0-9a-f]{64}"))throw new IOException("Invalid paper ID.");
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        request("/v1/sync/"+id,bytes,8000000,state.toString().getBytes(StandardCharsets.UTF_8));
+        return new JSONObject(bytes.toString(StandardCharsets.UTF_8.name()));
     }
     JSONArray list() throws Exception {
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();

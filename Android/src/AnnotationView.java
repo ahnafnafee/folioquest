@@ -15,6 +15,7 @@ final class AnnotationView {
     private Annotations marks;
     AnnotationView(Reader reader){r=reader;}
 
+    void invalidate(){paper=null;}
     private boolean load(){
         if(!r.key.equals(paper)){
             paper=r.key;
@@ -38,6 +39,7 @@ final class AnnotationView {
         if(mark!=null)marks.put(mark);
         try{r.prefs.edit().putString(paper+"annotations",marks.encode()).apply();}
         catch(JSONException e){paper=null;r.notice("Could not save this annotation.");return;}
+        r.sync.edited(paper);
         if(!r.source&&!r.passages.isEmpty()&&!r.damagedPassage()){
             int scroll=r.root.getChildAt(1).getScrollY();
             r.changePassage();
