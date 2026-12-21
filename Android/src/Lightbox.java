@@ -11,7 +11,9 @@ import android.widget.*;
 final class Lightbox extends Dialog {
     private final Reader reader;
     private final LinearLayout bar;
-    Lightbox(Reader r,Bitmap image,int number){
+    private final TextView level;
+    Lightbox(Reader r,Bitmap image,int number){this(r,image,"Page "+number);}
+    Lightbox(Reader r,Bitmap image,String title){
         super(r,android.R.style.Theme_Material_NoActionBar_Fullscreen);
         reader=r;
         Window w=getWindow();
@@ -20,7 +22,7 @@ final class Lightbox extends Dialog {
         w.setDimAmount(.65f);
         w.setDecorFitsSystemWindows(false);
         LinearLayout panel=r.stack(0);
-        panel.setBackgroundColor(0xe0000000|((r.palette.dark?r.palette.paper:r.palette.ink)&0xffffff));
+        panel.setBackgroundColor(0xff000000|((r.palette.dark?r.palette.paper:r.palette.ink)&0xffffff));
         panel.setOnApplyWindowInsetsListener((v,insets)->{
             Insets safe=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
             v.setPadding(safe.left,safe.top,safe.right,safe.bottom);return insets;
@@ -28,15 +30,19 @@ final class Lightbox extends Dialog {
         bar=r.stack(0);bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(r.palette.paper);
         bar.setGravity(Gravity.CENTER_VERTICAL);bar.setPadding(r.dp(10),r.dp(4),r.dp(6),r.dp(4));
-        TextView label=r.metadata("Page "+number,r.palette.ink);
-        bar.addView(label,new LinearLayout.LayoutParams(0,Reader.WRAP,1));
+        TextView label=r.metadata(title,r.palette.ink);
+        label.setGravity(Gravity.CENTER);
+        label.setBackgroundColor(r.palette.paper);
+        panel.addView(label,Reader.FILL,Reader.WRAP);
+        level=r.metadata("100%",r.palette.ink);
+        bar.addView(level,new LinearLayout.LayoutParams(0,Reader.WRAP,1));
         Page page=new Page(image);
         control("Zoom out",R.drawable.ic_zoom_out,()->page.zoom(.67f));
         control("Zoom in",R.drawable.ic_zoom_in,()->page.zoom(1.5f));
-        control("Fit page",R.drawable.ic_maximize_2,()->page.zoom(0));
+        control("Fit to screen",R.drawable.ic_maximize_2,()->page.zoom(0));
         control("Close viewer",R.drawable.ic_x,this::dismiss);
-        panel.addView(bar,Reader.FILL,Reader.WRAP);
         panel.addView(page,new LinearLayout.LayoutParams(Reader.FILL,0,1));
+        panel.addView(bar,Reader.FILL,Reader.WRAP);
         setContentView(panel);
         w.setLayout(Reader.FILL,Reader.FILL);
     }
@@ -47,7 +53,9 @@ final class Lightbox extends Dialog {
             reader.shape(reader.palette.soft,24),reader.shape(Color.WHITE,24)));
         b.setContentDescription(label);b.setOnClickListener(v->action.run());
         b.setStateListAnimator(null);b.setElevation(0);b.setTranslationZ(0);
-        bar.addView(b,reader.dp(48),reader.dp(48));
+        LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(reader.dp(48),reader.dp(48));
+        size.setMarginStart(reader.dp(4));
+        bar.addView(b,size);
     }
     final class Page extends View {
         final Bitmap image;
@@ -108,6 +116,8 @@ final class Lightbox extends Dialog {
             dx=Math.max(-limitX,Math.min(limitX,dx));
             dy=Math.max(-limitY,Math.min(limitY,dy));
             bounds.set(0,0,width,height);bounds.offset((w-width)/2+dx,(h-height)/2+dy);
+            String value=Math.round(scale*100)+"%";
+            if(!value.contentEquals(level.getText()))level.setText(value);
             invalidate();
         }
         @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){update();}

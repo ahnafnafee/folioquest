@@ -32,7 +32,7 @@ fn home(title: &str, progress: &str, paired: bool, d: f32) -> El {
             .child(label("open", "Open a PDF"))
             .child(label("recent", "Recent papers"));
     }
-    stack = stack.child(label("library", "PC library"));
+    stack = stack.child(label("library", if paired { "PC library" } else { "Pair PC" }));
     if paired {
         stack = stack.child(label("disconnect", "Forget PC"));
     }

@@ -1342,6 +1342,24 @@ fn rune_layout_keeps_reader_and_library_inside_window() {
 }
 
 #[cfg(test)]
+#[test]
+fn home_pairing_opens_without_starting_a_session() {
+    use rune::{Env, Runtime};
+    for w in [620., 760., 1100.] {
+        let mut reader = sample_reader();
+        reader.book = None;
+        let mut rt = Runtime::new(reader, Reader::view, (w,560.), Env {scale:1.5,system_dark:false});
+        rt.frame(0.);
+        let ([x,y,width,h],_) = rt.presented("pair-phone").unwrap();
+        assert!(x>=0. && x+width<=w+1. && y>=0. && y+h<=560.);
+        rt.update(|r,tx|r.phone_control(phone::Control::Open,tx));
+        rt.frame(0.1);
+        assert!(rt.presented("phone-dialog").is_some());
+        assert!(rt.state.phone.session.is_none());
+    }
+}
+
+#[cfg(test)]
 fn sample_reader() -> Reader {
     let mut reader = Reader::new();
     reader.s = Settings::default();

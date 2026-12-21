@@ -74,4 +74,54 @@ final class Figures {
             }
         }
     }
+    // Coordinates are in rendered pixels. Require a graphic separated from prose by
+    // whitespace. Leave ambiguous layouts to the full-page viewer.
+    static int[] region(int[] pixels,int w,int h,int cx,int top,int bottom,boolean table){
+        if(cx<0||cx>=w||top<=0||bottom<=top||bottom>=h)return null;
+        int unit=Math.max(3,bottom-top);
+        int edge=table?bottom:top,dir=table?1:-1;
+        int left=0,right=w;
+        // A continuous white gutter alongside the caption separates two-column papers.
+        if(Math.abs(cx-w/2)>w/9){
+            int gap=0;
+            for(int x=w*46/100;x<w*54/100;x++){
+                boolean white=true;
+                for(int y=Math.max(0,top-(table?0:h/5));y<Math.min(h,bottom+(table?h/5:0));y+=2){
+                    if(ink(pixels[y*w+x])){white=false;break;}
+                }
+                gap=white?gap+1:0;
+                if(gap>=w/55){
+                    if(cx<w/2)right=x-gap/2;else left=x-gap/2;
+                    break;
+                }
+            }
+        }
+        int first=-1,last=-1,min=right,max=left,run=0,longest=0,lines=0;
+        for(int d=1;d<h*2/3;d++){
+            int y=edge+dir*d;
+            if(y<0||y>=h)break;
+            int lo=right,hi=left,count=0;
+            for(int x=left;x<right;x++){
+                if(ink(pixels[y*w+x])){lo=Math.min(lo,x);hi=x;count++;}
+            }
+            if(hi<lo){
+                run=0;
+                if(first<0&&d>unit*5)return null;
+                if(last>=0&&d-last>unit*1.1)break;
+                continue;
+            }
+            if(first<0)first=d;
+            min=Math.min(min,lo);max=Math.max(max,hi);last=d;
+            longest=Math.max(longest,++run);
+            if(count>(right-left)/3)lines++;
+        }
+        if(last-first<unit*3||max-min<w/7||last>=h*2/3-1)return null;
+        if(longest<unit*1.6&&(!table||lines<3))return null;
+        int a=edge+dir*first,b=edge+dir*last,pad=unit/2;
+        return new int[]{Math.max(left,min-pad),Math.max(0,Math.min(a,b)-pad),
+            Math.min(right,max+pad+1),Math.min(h,Math.max(a,b)+pad+1)};
+    }
+    private static boolean ink(int pixel){
+        return ((pixel>>16)&255)+(pixel>>8&255)+(pixel&255)<690;
+    }
 }

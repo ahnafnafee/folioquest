@@ -34,6 +34,15 @@ public class FiguresTest {
         String title="Slip ratio function for each of the two locomotion models";
         wide.inspect(8,"Fig. 10 "+title+"\ntwo different simulations were performed.");
         if(!title.equals(wide.caption))throw new AssertionError("Adjacent column mistaken for caption");
+        int[] pixels=new int[600*800];
+        java.util.Arrays.fill(pixels,0xffffffff);
+        for(int y=100;y<270;y++)java.util.Arrays.fill(pixels,y*600+90,y*600+510,0xff000000);
+        int[] crop=Figures.region(pixels,600,800,300,282,294,false);
+        if(crop==null||crop[0]>90||crop[2]<510||crop[1]>100||crop[3]>=282)throw new AssertionError("Figure above caption");
+        if(Figures.region(pixels,600,800,300,75,87,true)==null)throw new AssertionError("Table below caption");
+        java.util.Arrays.fill(pixels,0xffffffff);
+        for(int y=100;y<270;y+=14)java.util.Arrays.fill(pixels,y*600+90,y*600+510,0xff000000);
+        if(Figures.region(pixels,600,800,300,282,294,false)!=null)throw new AssertionError("Prose crop");
         System.out.println("Figure and table checks passed.");
     }
 }

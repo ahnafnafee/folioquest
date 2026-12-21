@@ -55,7 +55,7 @@ impl Reader {
                 let shown = phone.reveal_until.is_some();
                 let mut instructions=col().min_w(0.).grow(1.).gap(10.)
                     .child(text("Sharing via OpenTunnel",19.,accent))
-                    .child(text("On Android, open PC library → Scan QR. Check the address before connecting.",16.,ink))
+                    .child(text("On Android, open Pair PC → Scan QR. Check the address before connecting.",16.,ink))
                     .child(text(&pair.address,14.,muted))
                     .child(row().child(button(if shown{"Hide QR"}else{"Show QR"},if shown{Control::Hide}else{Control::Reveal},!shown)));
                 if shown {
@@ -79,7 +79,7 @@ impl Reader {
                     );
                 }
                 body=body.child(details.child(instructions))
-                    .child(text(if phone.copied{"Private link copied. Paste it into PC library on your phone."}else{"Anyone with the link can download PDFs and edit synced notes. Close to pause. Reopen to resume."},14.,ink).fill(rgb(soft)).radius(12.).padding(10.))
+                    .child(text(if phone.copied{"Private link copied. Use Pair PC on your phone."}else{"Anyone with the link can download PDFs and edit synced notes. Close to pause. Reopen to resume."},14.,ink).fill(rgb(soft)).radius(12.).padding(10.))
                     .child(row().justify_between().child(button("Copy pairing link",Control::Copy,false)).child(button("Stop sharing",Control::Stop,false)));
             } else {
                 body = body
@@ -91,6 +91,9 @@ impl Reader {
                     ))
                     .child(row().child(button("Cancel connection", Control::Stop, false)));
             }
+        } else if !folder.is_some_and(|dir| dir.is_dir()) {
+            body = body.child(text("Choose the PDF folder you want to share with your phone.", 17., ink))
+                .child(self.btn(cx, "Choose folder", Cmd::Folder, true));
         } else {
             body=body.child(text("Share this folder via OpenTunnel?",20.,ink))
                 .child(text("Opened papers sync automatically. Anyone with the link can download PDFs and edit notes and progress. Close to pause. Reopen to resume.",16.,muted));

@@ -168,6 +168,7 @@ public final class Reader extends Activity {
         });
     }
     void start(String state,String label){
+        previews.reset();
         readingPanel=null;
         generation++;screen=state;root.removeAllViews();
         LinearLayout top=stack(0);top.setOrientation(LinearLayout.HORIZONTAL);
@@ -438,7 +439,7 @@ public final class Reader extends Activity {
             .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),2);
     }
     void pair(){
-        start("pair","PC library");
+        start("pair","Pair PC");
         area().addView(new RunePanel(this,RunePanel.PAIR,"","","",false,null),FILL,WRAP);
     }
     EditText pairingField(String hint){
@@ -679,6 +680,7 @@ public final class Reader extends Activity {
         if(n>0)chunks.add(words.toString());
         return chunks.toArray(new String[0]);
     }
+    final FigurePreview previews=new FigurePreview(this);
     void guide(String name){
         returnScroll=root.getChildAt(1).getScrollY();
         int origin=page;
@@ -689,6 +691,7 @@ public final class Reader extends Activity {
         int g=generation;
         io.execute(()->{
             Figures match=new Figures(name,origin);
+            Bitmap detail=null;
             try(PdfRenderer pdf=renderer(f)){
                 int total=pdf.getPageCount();
                 for(int step=0;step<total*2 && generation==g;step++){
@@ -699,24 +702,31 @@ public final class Reader extends Activity {
                     }catch(RuntimeException ignored){}
                     if(!match.caption.isEmpty()&&(!match.description.isEmpty()||step>=4))break;
                 }
+                if(g==generation&&!match.caption.isEmpty()){
+                    try(PdfRenderer.Page pg=pdf.openPage(match.page)){
+                        detail=FigurePreview.extract(pg,match);
+                    }
+                }
             }catch(IOException|RuntimeException ignored){}
-            runOnUiThread(()->{if(g==generation)showGuide(match);});
+            Bitmap crop=detail;
+            runOnUiThread(()->{if(g==generation)showGuide(match,crop);});
         });
     }
-    void showGuide(Figures match){
+    void showGuide(Figures match,Bitmap crop){
         start("guide","FolioQuest");
         LinearLayout box=area();
         box.addView(metadata(match.name+" · Page "+(match.page+1)+" · Tap to zoom",palette.accent));
         if(match.caption.isEmpty())box.addView(text("No matching caption found. Showing the current page.",16,palette.muted,false));
         else if(!Passages.needsOriginal(match.caption))box.addView(text(match.caption,Math.min(size,22),palette.ink,false));
-        original(box,match.page);
+        if(crop==null)original(box,match.page);
+        else{
+            box.addView(FigurePreview.image(this,crop,match),FILL,WRAP);
+            action(box,"Show full page",R.drawable.ic_page,false,()->showGuide(match,null));
+        }
         if(!match.description.isEmpty()&&!Passages.needsOriginal(match.description)){
             box.addView(metadata("In the paper · Page "+(match.descriptionPage+1),palette.accent));
             box.addView(text(match.description,Math.min(size,22),palette.ink,false));
         }
-        box.addView(text(match.name.startsWith("Table")?
-            "Pick one column. What does it measure, and how does it differ across rows?":
-            "Start with the labels. Which detail in the image helps explain the passage?",17,palette.muted,false));
         if((!match.caption.isEmpty()||!match.description.isEmpty())&&
                 !Passages.needsOriginal(match.caption)&&!Passages.needsOriginal(match.description))
             action(box,"Explain the text",0,false,()->new Ask(this,match).show());
@@ -890,6 +900,7 @@ public final class Reader extends Activity {
                 readingPanel.changePassage(progress,body,ref==null?"":ref);
             }
             ideaControls((LinearLayout)readingPanel.getParent());
+            previews.bind((LinearLayout)readingPanel.getParent(),ref);
             annotations.decorate((LinearLayout)readingPanel.getParent(),readingPanel.passageView());
         }
     }

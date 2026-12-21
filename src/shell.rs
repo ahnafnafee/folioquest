@@ -201,7 +201,7 @@ impl Reader {
         } else {
             let mut actions =
                 row().child(self.btn(cx, "Library", Library, self.panel == Panel::Library));
-            if sharing {
+            if home || sharing {
                 actions = actions.child(self.phone_button(cx));
             }
             if !home {
