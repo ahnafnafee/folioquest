@@ -1,20 +1,71 @@
 import {createCanvas, GlobalFonts, loadImage} from '@napi-rs/canvas';
-import {writeFileSync, mkdirSync, statSync} from 'node:fs';
+import {readFileSync, writeFileSync, mkdirSync, statSync} from 'node:fs';
 import {execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
 
 const dest='../.github/assets/';
 mkdirSync('out',{recursive:true});
 if (!GlobalFonts.registerFromPath('../assets/google-sans.ttf','Folio')) throw Error('Missing Google Sans');
+// Package the same vector mark for the README, installer and executable.
+const svg=readFileSync('../assets/folioquest.svg','utf8');
+async function raster(size){
+  const image=await loadImage(Buffer.from(svg.replace('<svg ',`<svg width="${size}" height="${size}" `)));
+  const canvas=createCanvas(size,size);
+  canvas.getContext('2d').drawImage(image,0,0);
+  return canvas.toBuffer('image/png');
+}
+const sizes=[16,24,32,48,64,128,256];
+const directory=Buffer.alloc(6+16*sizes.length);
+directory.writeUInt16LE(1,2);
+directory.writeUInt16LE(sizes.length,4);
+const frames=await Promise.all(sizes.map(raster));
+let offset=directory.length;
+frames.forEach((frame,i)=>{
+  const entry=6+16*i;
+  directory[entry]=directory[entry+1]=sizes[i]%256;
+  directory.writeUInt16LE(1,entry+4);
+  directory.writeUInt16LE(32,entry+6);
+  directory.writeUInt32LE(frame.length,entry+8);
+  directory.writeUInt32LE(offset,entry+12);
+  offset+=frame.length;
+});
+writeFileSync('../assets/folioquest.ico',Buffer.concat([directory,...frames]));
+writeFileSync('../assets/folioquest.png',await raster(1024));
 const mark=await loadImage('../assets/folioquest.png');
 const names=['01-before','02-drag','03-drag','04-drag','05-drag','06-selected','07-figure','08-fit','09-zoom131','10-zoom150','11-pan','12-fit','01-paper','02-github-dark','03-selection'];
-const captures=await Promise.all(names.map(n=>loadImage('public/frames/'+n+'.png')));
-const ink='#073a32',teal='#007561',mint='#adf0d2',paper='#f3fbf4',gold='#ffbc46';
+// Render the light UI with Blue Light tokens. Leave the source captures intact.
+const colors=new Map([[0xf7faf4,0xf3f8fc],[0x172820,0x051a2d],[0x485a50,0x30445a],
+  [0x21523c,0x003f78],[0xe8f0e5,0xe0edf7],[0xd2ebd4,0xd3e7fa]]);
+async function capture(name){
+  const img=await loadImage('public/frames/'+name+'.png');
+  if(name==='02-github-dark')return img;
+  const canvas=createCanvas(img.width,img.height),ctx=canvas.getContext('2d');
+  ctx.drawImage(img,0,0);
+  const pixels=ctx.getImageData(0,0,img.width,img.height),d=pixels.data;
+  for(let i=0;i<d.length;i+=4){
+    const rgb=colors.get(d[i]<<16|d[i+1]<<8|d[i+2]);
+    if(rgb===undefined){
+      // Carry antialiasing and selection handles into the blue palette.
+      // Keep the plotted series in the figure viewer as captured.
+      if((name==='01-before'||name==='01-paper'||name==='03-selection')&&d[i+1]>Math.max(d[i],d[i+2])){
+        const chroma=d[i+1]-d[i];
+        d[i+2]=d[i+1]+chroma*.6;
+        d[i+1]-=chroma*.25;
+      }
+      continue;
+    }
+    d[i]=rgb>>16;d[i+1]=(rgb>>8)&255;d[i+2]=rgb&255;
+  }
+  ctx.putImageData(pixels,0,0);
+  return canvas;
+}
+const captures=await Promise.all(names.map(capture));
+const ink='#092954',blue='#0757bd',sky='#bfdeff',paper='#f3f8ff',gold='#ffbc46';
 const cuts=[
-  [paper,ink,teal,'Read papers.','One idea at a time.','Windows and Android'],
-  [mint,ink,teal,'Stuck on','a phrase?','Select the words to ask about.'],
+  [paper,ink,blue,'Read papers.','One idea at a time.','Windows and Android'],
+  [sky,ink,blue,'Stuck on','a phrase?','Select the words to ask about.'],
   [ink,paper,gold,'Look closer.','Keep your place.','Zoom in on a figure,|then return to the text.'],
-  ['#dff7ec',ink,teal,'Start on PC.','Read on the go.','Pair with Android to sync|your place and notes.']
+  ['#dfedff',ink,blue,'Start on PC.','Read on the go.','Pair with Android to sync|your place and notes.']
 ];
 const ease=t=>1-(1-Math.max(0,Math.min(1,t)))**4;
 function box(c,x,y,w,h,r,color){
@@ -39,7 +90,7 @@ function book(c,x,y,k,t,dark){
       c.save();c.rotate(.16-.103*n-.04*ease(t/.9));c.translate(0,-270);
       c.beginPath();c.moveTo(0,20);c.quadraticCurveTo(165,-58,367,-38);
       c.lineTo(367,425);c.quadraticCurveTo(175,405,0,520);c.closePath();
-      c.fillStyle=(dark?['#196051','#20806a','#32947c','#46af8e']:['#107962','#46ba95','#84dfba','#b8f3d8'])[n];
+      c.fillStyle=(dark?['#123e7b','#1759a8','#2772d2','#4e94ed']:['#0757bd','#478eea','#89bfff','#c4e2ff'])[n];
       c.fill();c.restore();
     }
     c.restore();
@@ -49,19 +100,19 @@ function book(c,x,y,k,t,dark){
 function device(c,id,x,y,h,angle=0){
   const img=captures[id],w=h*img.width/img.height,b=h*.013;
   c.save();c.translate(x,y);c.rotate(angle);
-  c.save();c.shadowColor='#00251e48';c.shadowBlur=32;c.shadowOffsetY=22;
-  box(c,-w/2-b,-h/2-b,w+b*2,h+b*2,h*.072,'#091c19');c.restore();
-  box(c,-w/2-b*.86,-h/2-b*.86,w+b*1.72,h+b*1.72,h*.07,'#31423e');
-  box(c,-w/2-b*.68,-h/2-b*.68,w+b*1.36,h+b*1.36,h*.068,'#071513');
+  c.save();c.shadowColor='#001b4248';c.shadowBlur=32;c.shadowOffsetY=22;
+  box(c,-w/2-b,-h/2-b,w+b*2,h+b*2,h*.072,'#091629');c.restore();
+  box(c,-w/2-b*.86,-h/2-b*.86,w+b*1.72,h+b*1.72,h*.07,'#31425b');
+  box(c,-w/2-b*.68,-h/2-b*.68,w+b*1.36,h+b*1.36,h*.068,'#071325');
   box(c,-w/2,-h/2,w,h,h*.062,paper);c.clip();c.drawImage(img,-w/2,-h/2,w,h);
-  box(c,-h*.011,-h*.487,h*.022,h*.022,h*.011,'#0a1110');
+  box(c,-h*.011,-h*.487,h*.022,h*.022,h*.011,'#0a1019');
   c.restore();
 }
 function desktop(c,id,x,y,w){
   const img=captures[id],h=w*.682;
   c.save();c.translate(x,y);
-  c.save();c.shadowColor='#052f2840';c.shadowBlur=36;c.shadowOffsetY=24;
-  box(c,-w/2-8,-h/2-8,w+16,h+16,32,'#092e28');c.restore();
+  c.save();c.shadowColor='#05204f40';c.shadowBlur=36;c.shadowOffsetY=24;
+  box(c,-w/2-8,-h/2-8,w+16,h+16,32,'#091f40');c.restore();
   box(c,-w/2,-h/2,w,h,25,paper);c.clip();
   c.drawImage(img,-w/2,-h/2-w*.035,w,w*img.height/img.width);
   c.restore();
@@ -85,7 +136,7 @@ function scene(c,i,t,portrait=false,social=false){
     if(t>.45&&t<1.1){
       const pulse=(t-.45)/.65;
       c.globalAlpha=1-pulse;
-      box(c,-71-30*pulse,-77-30*pulse,60+60*pulse,60+60*pulse,60,teal);
+      box(c,-71-30*pulse,-77-30*pulse,60+60*pulse,60+60*pulse,60,blue);
     }
   }else if(i===2){
     const step=t<.85?6:t<1.1?7:t<1.32?8:t<2.1?9:t<3.32?10:11;

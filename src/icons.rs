@@ -73,9 +73,9 @@ pub fn icon(name: &'static str, ink: u32, size: f32) -> El {
 pub fn logo_svg(theme: usize) -> String {
     let (_, _, surface, _, _, accent, soft) = crate::model::PALETTES[theme];
     include_str!("../assets/folioquest.svg")
-        .replace("#0c5149", &format!("#{accent:06x}"))
-        .replace("#fff9e9", &format!("#{surface:06x}"))
-        .replace("#b3e7d4", &format!("#{soft:06x}"))
+        .replace("#003f78", &format!("#{accent:06x}"))
+        .replace("#fafdff", &format!("#{surface:06x}"))
+        .replace("#b4dbff", &format!("#{soft:06x}"))
         .replace("#ffbc55", &format!("#{surface:06x}"))
 }
 

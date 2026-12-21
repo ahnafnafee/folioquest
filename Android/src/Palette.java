@@ -17,6 +17,7 @@ final class Palette {
         new Palette("Blue Light",0xfff3f8fc,0xffffffff,0xff051a2d,0xff30445a,0xff003f78,0xffe0edf7,0xffd3e7fa),
         new Palette("Blue Dark",0xff071625,0xff102236,0xfff2f8ff,0xffc5dcf3,0xff95d5ff,0xff20374f,0xff152e48),
     };
+    static final Palette DEFAULT=ALL[11];
     final String name;
     final int paper,surface,ink,muted,accent,soft,tint,wordmark,onAccent;
     final boolean dark;
@@ -29,6 +30,6 @@ final class Palette {
     }
     static Palette named(String name){
         for(Palette p:ALL)if(p.name.equals(name))return p;
-        return ALL[0];
+        return DEFAULT;
     }
 }

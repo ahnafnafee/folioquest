@@ -34,7 +34,7 @@ public final class Launcher extends Activity {
                 ComponentName component=alias(reader,p);
                 int current=pm.getComponentEnabledSetting(component);
                 boolean enabled=current==PackageManager.COMPONENT_ENABLED_STATE_DEFAULT?
-                    p==Palette.ALL[0]:current==PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+                    p==Palette.DEFAULT:current==PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
                 boolean wanted=component.equals(chosen);
                 if(enabled!=wanted){
                     int next=wanted?PackageManager.COMPONENT_ENABLED_STATE_ENABLED:

@@ -177,7 +177,7 @@ impl Default for Settings {
             font: 0,
             size: 23,
             space: 16,
-            theme: 0,
+            theme: DEFAULT_THEME,
             mode: 3,
             speed: 0,
             wpm: 150,
@@ -207,6 +207,15 @@ pub const FONTS: [&str; 6] = [
     "Calibri",
     "Verdana",
 ];
+// Keep the palette order stable for saved theme indices.
+pub const DEFAULT_THEME: usize = 11;
+
+#[test]
+fn blue_is_the_default_without_remapping_paper() {
+    assert_eq!(PALETTES[Settings::default().theme].0, "Blue Light");
+    assert_eq!(PALETTES[0].0, "Paper");
+}
+
 pub const PALETTES: [(&str, u32, u32, u32, u32, u32, u32); 13] = [
     (
         "Paper", 0xf7faf4, 0xffffff, 0x172820, 0x485a50, 0x21523c, 0xe8f0e5,

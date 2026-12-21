@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
-    <application android:allowBackup="false" android:label="FolioQuest" android:icon="@mipmap/launcher_paper"
+    <application android:allowBackup="false" android:label="FolioQuest" android:icon="@mipmap/launcher_blue_light"
         android:usesCleartextTraffic="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui"/>
         <activity android:name=".Reader" android:exported="true" android:windowSoftInputMode="adjustResize">
@@ -14,7 +14,7 @@
         <activity android:name=".Launcher" android:exported="false" android:noHistory="true"
             android:excludeFromRecents="true" android:taskAffinity="" android:theme="@android:style/Theme.NoDisplay"/>
         <activity-alias android:name=".LauncherPaper" android:targetActivity=".Launcher"
-            android:exported="true" android:enabled="true" android:icon="@mipmap/launcher_paper">
+            android:exported="true" android:enabled="false" android:icon="@mipmap/launcher_paper">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
@@ -91,7 +91,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias android:name=".LauncherBlueLight" android:targetActivity=".Launcher"
-            android:exported="true" android:enabled="false" android:icon="@mipmap/launcher_blue_light">
+            android:exported="true" android:enabled="true" android:icon="@mipmap/launcher_blue_light">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

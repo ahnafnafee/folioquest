@@ -4,7 +4,7 @@
 
 [Landscape teaser](../.github/assets/folioquest-demo.mp4) · [Vertical teaser](../.github/assets/folioquest-story.mp4) · [Still poster](../.github/assets/trailer-poster.webp) · [Animated preview](../.github/assets/folioquest-preview.webp)
 
-Both 16-second films use the app’s Google Sans font and native captures of a sample cycling paper. The Android selection and Windows figure viewer are real app screens. The device frames, page shapes and bookmark are drawn for the film.
+Both 16-second films use the app’s Google Sans font and native captures of a sample cycling paper. The Android selection and Windows figure viewer are real app screens. The renderer maps the Paper theme colors to Blue Light for the light scenes and rebuilds the PNG and Windows icons from the SVG mark. The device frames, page shapes and bookmark are drawn for the film.
 
 ## Rebuild
 

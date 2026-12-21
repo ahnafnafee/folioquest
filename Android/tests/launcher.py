@@ -12,7 +12,8 @@ assert activities['.Reader'].find('intent-filter/data').get(a+'mimeType')=='appl
 assert activities['.Launcher'].get(a+'excludeFromRecents')=='true'
 assert not app.findall('activity/intent-filter/category/[@'+a+'name="android.intent.category.LAUNCHER"]')
 aliases={v.get(a+'name'):v for v in app.findall('activity-alias')}
-assert [n for n,v in aliases.items() if v.get(a+'enabled')!='false']==['.LauncherPaper']
+assert [n for n,v in aliases.items() if v.get(a+'enabled')!='false']==['.LauncherBlueLight']
+assert app.get(a+'icon')=='@mipmap/launcher_blue_light'
 colors={v.get('name'):v.text for v in xml.parse(android/'res/values/launcher_colors.xml').getroot()}
 themes=re.findall(r'new Palette\("([^"]+)"((?:,0xff[\da-f]{6}){7})\)',(android/'src/Palette.java').read_text())
 assert len(aliases)==len(themes)>1

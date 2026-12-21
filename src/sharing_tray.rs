@@ -198,7 +198,7 @@ pub(crate) fn exercise_close(while_hidden: impl FnOnce()) -> Result<()> {
             None,
             None,
         )?;
-        let icon = OwnedIcon::new(&logo(0)?, 16)?;
+        let icon = OwnedIcon::new(&logo(crate::model::DEFAULT_THEME)?, 16)?;
         sync(hwnd, icon.0, true);
         let _ = SendMessageW(hwnd, WM_CLOSE, None, None);
         assert!(take_closed());

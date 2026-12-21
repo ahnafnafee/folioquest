@@ -9,9 +9,9 @@ Follow a passage, inspect its figures, and pick up where you left off. Read loca
 
 [![Windows installer][windows-badge]](https://github.com/ahnafnafee/folioquest/releases/latest/download/folioquest-windows-x64-setup.exe)
 [![Portable ZIP][portable-badge]](https://github.com/ahnafnafee/folioquest/releases/latest/download/folioquest-windows-x64.zip)
-[![Android 15+][android-badge]](https://github.com/ahnafnafee/folioquest/releases/latest/download/folioquest-android-universal.apk)
+[![Download Android APK][android-badge]](https://github.com/ahnafnafee/folioquest/releases/latest/download/folioquest-android-universal.apk)
 
-[Quick Start](#quick-start) · [Phone library](#phone-library) · [Supported platforms](#supported-platforms) · [Features](#features) · [Screenshots](docs/user-guide.md#screenshots) · [Contributing](#contributing)
+**[Download latest APK](https://github.com/ahnafnafee/folioquest/releases/latest/download/folioquest-android-universal.apk)** · [Quick Start](#quick-start) · [Phone library](#phone-library) · [Supported platforms](#supported-platforms) · [Features](#features) · [Screenshots](docs/user-guide.md#screenshots) · [Contributing](#contributing)
 
 <a href="./.github/assets/folioquest-demo.mp4"><img src="./.github/assets/folioquest-preview.webp" alt="Watch FolioQuest select a phrase on Android, zoom into a figure on Windows and resume the same paper on a phone" width="100%"></a>
 
@@ -90,7 +90,7 @@ Each new OpenTunnel pairing enables **PC models** by default. Anyone with the li
 - [Explain selection](docs/user-guide.md#explain-selection) lets you highlight just the words you want help with and add a question.
 - [Resume a paper](docs/user-guide.md#resume-a-paper) from your local history without changing the original PDF.
 - [Explanations](docs/user-guide.md#optional-explanations) can start with one sentence or use earlier passages or the entire paper. Choose a model and review the context before sending.
-- [Reading preferences](docs/user-guide.md#first-reading-session) include 13 themes, high-contrast options, adjustable text size and separate typography for page counters.
+- [Reading preferences](docs/user-guide.md#first-reading-session) include 13 themes (Blue Light by default), high-contrast options, adjustable text size and separate typography for page counters.
 - [Keyboard shortcuts](docs/user-guide.md#shortcuts) let you reread a passage, follow a reference and get back to your place.
 
 [User guide](docs/user-guide.md) · [Android guide](Android/README.md) · [Data and limitations](docs/user-guide.md#data-and-limitations)
@@ -117,9 +117,9 @@ For a reading or layout issue, include your platform, reading mode, theme, and t
 
 [Star on GitHub][stars-link] · [Back to top](#readme-top)
 
-[windows-badge]: https://img.shields.io/badge/Windows-Setup-21523C?style=for-the-badge
-[portable-badge]: https://img.shields.io/badge/Windows-Portable-21523C?style=for-the-badge
-[android-badge]: https://img.shields.io/badge/Android-15%2B-27221F?logo=android&logoColor=white&style=for-the-badge
+[windows-badge]: https://img.shields.io/badge/Windows-Setup-003F78?style=for-the-badge
+[portable-badge]: https://img.shields.io/badge/Windows-Portable-003F78?style=for-the-badge
+[android-badge]: https://img.shields.io/badge/Android-Download_APK-0757BD?logo=android&logoColor=white&style=for-the-badge
 [ci-shield]: https://img.shields.io/github/actions/workflow/status/ahnafnafee/folioquest/windows.yml?branch=main&label=Windows&style=flat-square
 [ci-link]: https://github.com/ahnafnafee/folioquest/actions/workflows/windows.yml
 [stars-shield]: https://img.shields.io/github/stars/ahnafnafee/folioquest?style=flat-square

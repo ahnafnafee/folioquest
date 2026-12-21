@@ -178,7 +178,9 @@ impl Reader {
         let mut s: Settings = system::load(&system::home().join("preferences.json"));
         s.explainer.normalize();
         s.font %= FONTS.len();
-        s.theme %= PALETTES.len();
+        if s.theme >= PALETTES.len() {
+            s.theme = DEFAULT_THEME;
+        }
         s.mode %= 4;
         s.size = s.size.clamp(16, 44);
         s.space = s.space.clamp(14, 24);

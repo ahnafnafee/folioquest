@@ -231,7 +231,7 @@ public final class Reader extends Activity {
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
         prefs=getSharedPreferences("reader",MODE_PRIVATE);
-        palette=Palette.named(prefs.getString("theme","Paper"));
+        palette=Palette.named(prefs.getString("theme",Palette.DEFAULT.name));
         font=Typeface.createFromAsset(getAssets(),"google-sans.ttf");
         mono=Typeface.create(Typeface.createFromAsset(getAssets(),"google-sans-mono.ttf"),600,false);
         if(prefs.getBoolean("customFont",false))readingFont=new Typeface.Builder(fontFile()).build();

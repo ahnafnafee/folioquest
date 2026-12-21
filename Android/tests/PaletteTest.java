@@ -14,6 +14,8 @@ public class PaletteTest {
         if(ratio<4.5)throw new AssertionError(p.name+" "+Integer.toHexString(a)+" on "+Integer.toHexString(b)+" "+ratio);
     }
     public static void main(String[] args){
+        if(!Palette.DEFAULT.name.equals("Blue Light")||Palette.named("missing")!=Palette.DEFAULT
+            ||Palette.named("Paper")!=Palette.ALL[0])throw new AssertionError("Theme fallback");
         for(Palette p:Palette.ALL){
             if(Palette.named(p.name)!=p||p.wordmark!=(p.dark?p.accent:0xff000000))throw new AssertionError(p.name);
             contrast(p,p.wordmark,p.paper);
